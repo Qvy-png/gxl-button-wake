@@ -39,10 +39,34 @@ static int meson_vrtc_set_alarm(struct device *dev, struct rtc_wkalrm *alarm)
 	struct meson_vrtc_data *vrtc = dev_get_drvdata(dev);
 
 	dev_dbg(dev, "%s: alarm->enabled=%d\n", __func__, alarm->enabled);
-	if (alarm->enabled)
+	if (alarm->enabled) {
+		struct timespec64 now;
+		long secs;
+
 		vrtc->alarm_time = rtc_tm_to_time64(&alarm->time);
-	else
+
+		/*
+		 * Program the hardware countdown immediately, as the vendor
+		 * driver does: the AO register is latched by the suspend
+		 * firmware at suspend entry, so arming at set time removes
+		 * any dependence on the remaining time still being positive
+		 * when the suspend-phase refresh runs. The suspend callback
+		 * re-computes the remaining time afterwards for accuracy.
+		 */
+		ktime_get_real_ts64(&now);
+		secs = vrtc->alarm_time - now.tv_sec;
+		if (secs > 0) {
+			meson_vrtc_set_wakeup_time(vrtc, secs);
+			dev_dbg(dev, "alarm armed at set time: %lds\n", secs);
+		}
+	} else {
 		vrtc->alarm_time = 0;
+		/*
+		 * Disarm the hardware too: a stale countdown in the AO
+		 * register would otherwise fire during a later suspend.
+		 */
+		meson_vrtc_set_wakeup_time(vrtc, 0);
+	}
 
 	return 0;
 }

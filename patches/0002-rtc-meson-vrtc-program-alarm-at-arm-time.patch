@@ -1,0 +1,66 @@
+From: qvy <delaguilarobin5@gmail.com>
+Subject: [PATCH 2/2] rtc: meson-vrtc: program the hardware alarm at set_alarm time
+
+meson_vrtc_set_alarm() only stores the deadline in software; the AO
+countdown register is written later, from the suspend callback. That
+deferral makes the wake depend on suspend entry completing before the
+alarm deadline (entry latency eats the window), and clearing an alarm
+(wakealarm=0) leaves a stale countdown programmed in hardware, which
+can fire during a later suspend.
+
+The Amlogic vendor driver (drivers/amlogic/vrtc/aml_vrtc.c in the 4.9
+Android TV BSP) programs the countdown immediately in set_alarm, and
+that flow is field-proven on this silicon: a countdown written before
+the userspace freeze is latched by the AO suspend firmware at entry.
+Mirror it: write the relative countdown at arm time (the suspend-phase
+refresh keeps the absolute deadline accurate), and write 0 to the
+hardware when the alarm is disabled so a stale countdown can never
+outlive the clear.
+
+Together with the previous patch (refuse suspend on an elapsed alarm),
+this removes the silent-brick failure mode observed in the field:
+`rtcwake -m no -s N && systemctl suspend` intermittently left Amlogic
+GXLX2 boards asleep with no wake source at all.
+
+Fixes: 6ef35398e827 ("rtc: Add Amlogic Virtual Wake RTC")
+Signed-off-by: qvy <delaguilarobin5@gmail.com>
+---
+--- a/drivers/rtc/rtc-meson-vrtc.c
++++ b/drivers/rtc/rtc-meson-vrtc.c
+@@ -39,10 +39,34 @@
+ 	struct meson_vrtc_data *vrtc = dev_get_drvdata(dev);
+ 
+ 	dev_dbg(dev, "%s: alarm->enabled=%d\n", __func__, alarm->enabled);
+-	if (alarm->enabled)
++	if (alarm->enabled) {
++		struct timespec64 now;
++		long secs;
++
+ 		vrtc->alarm_time = rtc_tm_to_time64(&alarm->time);
+-	else
++
++		/*
++		 * Program the hardware countdown immediately, as the vendor
++		 * driver does: the AO register is latched by the suspend
++		 * firmware at suspend entry, so arming at set time removes
++		 * any dependence on the remaining time still being positive
++		 * when the suspend-phase refresh runs. The suspend callback
++		 * re-computes the remaining time afterwards for accuracy.
++		 */
++		ktime_get_real_ts64(&now);
++		secs = vrtc->alarm_time - now.tv_sec;
++		if (secs > 0) {
++			meson_vrtc_set_wakeup_time(vrtc, secs);
++			dev_dbg(dev, "alarm armed at set time: %lds\n", secs);
++		}
++	} else {
+ 		vrtc->alarm_time = 0;
++		/*
++		 * Disarm the hardware too: a stale countdown in the AO
++		 * register would otherwise fire during a later suspend.
++		 */
++		meson_vrtc_set_wakeup_time(vrtc, 0);
++	}
+ 
+ 	return 0;
+ }

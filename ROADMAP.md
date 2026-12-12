@@ -297,6 +297,38 @@ NEXT-BOOT CHECKLIST for aml-2:
    accept-vrtc.sh on .197 (serial) → EXP-F 60s → EXP-E ladder; EXP-A/B press rounds
    per docs/exp-runbook.md + docs/button-test-guide.md.
 
+## TICK 2026-12-12 18:5x (all 4 boards dark; aml-3 UART ttyUSB0 re-probed SILENT —
+   no power cycle): board-independent — VENDOR VRTC/PM RE + PRODUCTION FIX 0002.
+   - Fetched deadpool 4.9 sources (cached ~/.hermes/cache/scratch/vendor49/):
+     `drivers/amlogic/vrtc/aml_vrtc.c`, `pm/gx_pm.c`, `pm/vad_power.c`,
+     `irqchip/irq-meson-gpio.c`, `include/linux/amlogic/pm.h`. Full write-up:
+     docs/vendor-vrtc-alarm-re.md. HEADLINE: the vendor programs the AO alarm
+     countdown AT SET_ALARM TIME (field-proven flow on this silicon+BL30) —
+     mainline's defer-to-suspend is the anomaly. H2 (BL30 clobber) strongly
+     DISFAVORED: vendor's pre-freeze write survives to BL30 latch by design.
+     Also: complete resume-method nibble map (AUTO_WAKEUP=7 = time_out/alarm
+     fire — EXP-D verdict must accept {3,7} as alarm-wake, not just 3);
+     vendor irqchip is CBUS-only IRQCHIP_SKIP_SET_WAKE (Phase-1 re-confirmed);
+     vad_power is FREEZE-mode-only (no hidden alarm interaction).
+   - NEW `patches/0002-rtc-meson-vrtc-program-alarm-at-arm-time.patch` (stacks
+     on 0001): arm-time HW write + HW clear on alarm disable (vendor never
+     cleared on disable — stale-countdown bug we fix properly). Series
+     0001+0002 = the production form of EXP-F: `rtcwake -m no -s 60` alone
+     pre-arms the hardware, ko `debug` pre-write no longer needed.
+     git-apply-check CLEAN vs rouge 7.2 worktree, checkpatch 0 errors
+     (1 known false-positive commit-id warning).
+   - rtc-meson-vrtc-patched.ko REBUILT with 0001+0002: vermagic
+     7.2.15-edge-meson64 ✓, both patch markers present in binary
+     (strings: "alarm armed at set time" + "alarm time already passed"),
+     md5 985e62b99b6b2f35a1366766bb45ab45 (supersedes e544347f; accept-vrtc.sh
+     + first-boot.sh ledgers updated). artifacts/ refreshed.
+   - Kit md5 ledger NOW: gxl-wake-test 1421cff3, rtc-meson-vrtc-patched
+     985e62b9, gxl-ao-wake 52dcef9c.
+   NEXT when a board returns: unchanged chain — `scripts/first-boot.sh <ip>
+   --deploy` → accept-vrtc.sh on .197 (serial) → EXP-F 60s (now ALSO testable
+   in production form: plain `rtcwake -m no -s 60` with the 0002 ko live) →
+   EXP-E ladder.
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?
@@ -317,6 +349,9 @@ NEXT-BOOT CHECKLIST for aml-2:
    entirely. Wakes ⇒ H1 confirmed + this becomes the standard backstop for ALL suspend tests
    (incl. EXP-A button runs); dark ⇒ H2/H3 (BL30 clobber / dead tick), EXP-E dyn-debug then
    discriminates. Full reasoning: docs/alarm-wake-flakiness-analysis.md.
+   UPDATE 18:5x: vendor RE (docs/vendor-vrtc-alarm-re.md) shows the arm-time write
+   is the field-proven vendor flow → H2 disfavored; patched ko now carries 0001+0002
+   so EXP-F can run in production form (plain rtcwake, no ko pre-write).
 
 ## Phase 1 (superseded notes)
 - RE MATERIALS located 2026-12-12: mainline driver pattern = drivers/irqchip/irq-meson-gpio.c

@@ -9,12 +9,12 @@
 #           below exists).
 #
 # GATES (all mandatory):
-#   - on-disk vrtc ko md5 == patched build (e544347f...)
+#   - on-disk vrtc ko md5 == patched build (985e62b9...)
 #   - board uptime short OR deploy happened this session (live module == disk)
 #   - non-serial boards require FORCE=1 (user-present acceptance)
 set -u
 IP=${1:?usage: accept-vrtc.sh <board-ip>}
-PATCHED_MD5=e544347f5ea234584d8587499dbe7714
+PATCHED_MD5=985e62b99b6b2f35a1366766bb45ab45
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=6 root@$IP"
 
 DISK=$($SSH 'K=/usr/lib/modules/$(uname -r)/kernel/drivers/rtc/rtc-meson-vrtc.ko; [ -f "$K" ] && md5sum "$K" | cut -d" " -f1 || echo none')
