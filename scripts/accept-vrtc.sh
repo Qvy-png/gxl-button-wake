@@ -1,12 +1,21 @@
 #!/bin/bash
 # accept-vrtc.sh <board-ip> — acceptance test for the patched rtc-meson-vrtc ko.
 #
-# TEST: arm an ALREADY-ELAPSED alarm, then attempt suspend.
+# TEST: arm a SHORT FUTURE alarm (rtcwake -m no -s 2), let it elapse naturally,
+# then attempt suspend.
 #   PASS  = suspend is REFUSED (-EBUSY from the patched driver) and the board
 #           stays up => the silent-brick failure mode is now a loud refusal.
 #   BRICK = suspend proceeds => the LIVE module is still stock and the board
 #           falls asleep with no wake source (this is exactly why the gate
 #           below exists).
+# WHY NOT "write an elapsed epoch to wakealarm" (v1 of this script, 2026-12-12):
+#   the RTC core consumes an already-elapsed alarm AT SET TIME (wakealarm reads
+#   back empty, driver alarm_time cleared) — the suspend-time refusal guard
+#   `if (vrtc->alarm_time)` is then never reached and the test bricks even with
+#   the patch live (cost aml-3 a power cycle on 2026-12-12 20:17). A future
+#   alarm that elapses while armed survives (vrtc has no IRQ to consume it) =
+#   the exact field H1 scenario. VERIFIED on .136: elapsed-write -> readback [];
+#   rtcwake -s 3 -> readback stays set after 4s.
 #
 # GATES (all mandatory):
 #   - on-disk vrtc ko md5 == patched build (985e62b9...)
@@ -22,6 +31,13 @@ if [ "$DISK" != "$PATCHED_MD5" ]; then
     echo "REFUSED: on-disk vrtc ko is $DISK, not the patched build — run deploy-vrtc-patch.sh first"
     exit 1
 fi
+# LIVE module check (initramfs bundles its own copy — disk md5 proves nothing
+# about what is running; cost two boards their uptime on 2026-12-12)
+LIVE=$($SSH 'SL=$(cat /sys/module/rtc_meson_vrtc/srcversion 2>/dev/null); SD=$(modinfo -F srcversion /usr/lib/modules/$(uname -r)/kernel/drivers/rtc/rtc-meson-vrtc.ko 2>/dev/null); [ "$SL" = "$SD" ] && echo MATCH || echo "SKEW live=$SL disk=$SD"')
+if [ "$LIVE" != "MATCH" ]; then
+    echo "REFUSED: live vrtc module != on-disk patched ko ($LIVE). The initramfs copy wins at boot — redeploy with deploy-vrtc-patch.sh (regenerates initramfs+uInitrd) and reboot."
+    exit 1
+fi
 if [ "$IP" != "192.168.1.197" ] && [ "${FORCE:-0}" != 1 ]; then
     echo "REFUSED: $IP has no serial recovery path. Acceptance must first pass on aml-3 (.197),"
     echo "or run with FORCE=1 only when the user is present and accepts a possible power cycle."
@@ -29,16 +45,18 @@ if [ "$IP" != "192.168.1.197" ] && [ "${FORCE:-0}" != 1 ]; then
 fi
 # live-vs-disk guard: if the board has been up a long time, the RUNNING module
 # may predate the disk swap (failed live-swap path stages + reboots, but verify)
-UP_SEC=$($SSH 'echo $(( $(date +%s) - $(stat -c %Y /proc/1) ))')
+UP_SEC=$($SSH 'cut -d. -f1 /proc/uptime')
 echo "board up ${UP_SEC}s — if >1200s and no live-swap was done this session, REBOOT first (stock module may still be live)"
 
-echo "== acceptance: elapsed-alarm suspend must be REFUSED =="
+echo "== acceptance: armed alarm elapsed before suspend must be REFUSED =="
 $SSH 'set -x
 echo 0 > /sys/class/rtc/rtc0/wakealarm
-echo $(( $(date +%s) - 60 )) > /sys/class/rtc/rtc0/wakealarm   # already elapsed
+rtcwake -m no -s 2          # FUTURE alarm — survives to suspend elapsed
+sleep 3                      # let it elapse while armed (no IRQ on vrtc to consume)
 journalctl -b --no-pager -u systemd-suspend.service | tail -3
 if systemctl suspend; then
-    echo "RESULT: SUSPEND SUCCEEDED — BAD: live module is stock (elapsed alarm did NOT abort) — board may now be BRICKED, power cycle needed"
+    sleep 5   # logind returns early; give the freeze time to hit (v1 lesson, 2026-12-12)
+    echo "RESULT: SUSPEND PROCEEDED — BAD: live module is stock (elapsed alarm did NOT abort) — board may now be BRICKED, power cycle needed"
     exit 2
 else
     rc=$?

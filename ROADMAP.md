@@ -58,6 +58,14 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
 ## CURRENT BLOCKER: ALL FOUR boards dark awaiting user power-cycle (2026-12-12 ~16:1x)
+**STATUS REVISED 2026-12-12 20:5x:** user power-cycled ALL boards at 20:00 (all four were
+UP+ssh-alive). Since then: .197 + .136 bricked by vrtc acceptance attempts (root-caused,
+see TICK 20:1x→20:5x below — initramfs stock ko), .104 dark on warm reboot after the
+FIXED deploy (likely PHY stall — known .104 warm-reboot behavior, board probably alive).
+.178 still UP (untouched, suspend-unsafe). ALL of .104/.136/.197 need one more power cycle;
+after that the chain is: deploy-vrtc-patch.sh (FIXED — regenerates initramfs) → reboot →
+first-boot battery must show VRTC_LIVE=matches-disk → accept-vrtc.sh (FIXED recipe) on
+.197 (serial) → EXP-F → EXP-E.
 aml-1 (.104) DARK since EXP-D attempt 15:06: ran the "proven-safe" recipe
 (rtcwake -m no -s 8 && systemctl suspend) → 8s RTC alarm NEVER FIRED (~12 min dark, ARP
 incomplete). ⇒ DOCTRINE REVISED: the ≤8s alarm backstop is NOT a guarantee — intermittent
@@ -423,6 +431,51 @@ NEXT-BOOT CHECKLIST for aml-2:
    --deploy` → accept-vrtc.sh on .197 (serial) → EXP-F 60s (production form: plain
    `rtcwake -m no -s 60` with 0002 ko live) → EXP-E ladder; EXP-A/B press
    rounds per docs/exp-runbook.md + docs/button-test-guide.md.
+
+## TICK 2026-12-12 20:1x→20:5x (FLEET RETURNED at 20:00 — user power-cycled all 4;
+   ended with .104/.136/.197 needing one more power cycle): BOARD-GATED CHAIN OPENED,
+   TWO ACCEPTANCE FAILURES FULLY ROOT-CAUSED, TOOLCHAIN FIXED.
+   - .197 came back on the OLD v1 button DTB (gpio-keys `gpios` form → request_irq(32)
+     EINVAL → probe failed — the Phase-0 bug; ROADMAP claim "button DTB deployed" was
+     about a pre-v2 build). Deployed v2 DTB (artifacts/dtb md5 6a3f1ca4, bit-exact) to
+     BOTH paths + backup .pre-button-v2.bak, staged patched vrtc ko, rebooted →
+     first-boot battery ALL-GREEN (button irq32 armed, gpio-keys bound, vrtc disk=patched).
+   - .136 gates fixed: HandlePowerKey=ignore drop-in deployed (was DANGEROUS — a press
+     would poweroff), phy-relink hook copied from .197.
+   - ACCEPTANCE v1 on .197 FAILED: `systemctl suspend` with elapsed-epoch wakealarm
+     PROCEEDED → board bricked in suspend (UART proof: "PM: suspend entry (deep)" then
+     silence; console confirms boot healthy). Two independent root causes found:
+     (1) TEST METHODOLOGY BUG: the RTC core consumes an already-elapsed alarm AT SET
+         TIME (verified on .136: `echo now-60 > wakealarm` → readback EMPTY; driver
+         alarm_time cleared → suspend-time refusal guard `if (vrtc->alarm_time)` never
+         reached). Correct recipe = `rtcwake -m no -s 2; sleep 3` (FUTURE alarm survives
+         elapsed — no IRQ on vrtc to consume it = exact field H1 scenario).
+     (2) INITRAMFS TRAP: Armbian uInitrd BUNDLES rtc-meson-vrtc.ko and loads ITS copy at
+         boot — replacing /usr/lib/modules/.../ko alone changes NOTHING live (my earlier
+         check "no rtc ko in initramfs" was a FALSE NEGATIVE: gzip -dc fails silently on
+         the 64-byte u-boot header; correct extract = `dd bs=64 skip=1 | gzip -dc | cpio -t`).
+         => both boards ran STOCK live despite patched disk. Patch itself still UNTESTED.
+   - FIXES (all syntax-checked): `deploy-vrtc-patch.sh` now runs depmod + update-initramfs -u
+     + mkimage uInitrd regen + EXTRACTS the ko back out of the final uInitrd to verify md5
+     (INITRAMFS-VERIFIED gate); keeps uInitrd.orig backup; exit-code bug fixed (trailing
+     `[ ] &&` made success exit 1 — would have tripped first-boot --deploy).
+     `accept-vrtc.sh`: correct rtcwake recipe + LIVE-vs-DISK srcversion gate (refuses unless
+     /sys/module/rtc_meson_vrtc/srcversion == modinfo disk) + sleep-5 after early-returning
+     systemctl suspend (logind returns before the freeze — v1 printed a false verdict).
+     `first-boot.sh`: VRTC_LIVE skew check (FAIL), SLEEP_CONF false-positive fixed
+     (AllowSuspendThenHibernate=no was tripping it), uptime guard fixed (stat /proc/1 was
+     garbage; now /proc/uptime).
+   - FIXED deploy validated on live .104: INITRAMFS-VERIFIED ✓ (Armbian update-initramfs
+     converts to uInitrd itself; manual mkimage redundant but harmless) → rebooted .104 →
+     DARK since (ARP incomplete; no serial; almost certainly the known warm-reboot PHY
+     stall — board likely booted fine, uInitrd was bundle-verified; power cycle resolves
+     either way; SD-root fallback: /boot/uInitrd-*.orig stock backup is on the card).
+   - .136 bricked by acceptance v2 attempt BEFORE realizing the initramfs trap (same
+     stock-live cause). .178 UP untouched.
+   NEXT (after user power-cycles .197/.136/.104): on .197: `deploy-vrtc-patch.sh .197`
+   (fixed) → reboot → battery green incl VRTC_LIVE=matches-disk → `accept-vrtc.sh .197`
+   (first REAL test of patches 0001+0002) → EXP-F 60s → EXP-E ladder. .136/.104: same
+   deploy+reboot to arm them, acceptance stays on .197 first per doctrine.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)

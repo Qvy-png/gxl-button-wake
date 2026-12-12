@@ -40,6 +40,11 @@ echo "WAKEALARM=[$(cat /sys/class/rtc/rtc0/wakealarm 2>/dev/null)]"
 # which vrtc variant is on disk (patched ko converts silent brick -> refusal)
 K=/usr/lib/modules/$(uname -r)/kernel/drivers/rtc/rtc-meson-vrtc.ko
 [ -f "$K" ] && echo "VRTC_DISK_MD5=$(md5sum "$K" | cut -d" " -f1)" || echo "VRTC_DISK_MD5=none"
+# LIVE-vs-DISK skew: the initramfs bundles its own copy and loads IT at boot
+# (2026-12-12 lesson: disk patched + initramfs stock = stock live, silent brick)
+SL=$(cat /sys/module/rtc_meson_vrtc/srcversion 2>/dev/null)
+SD=$([ -f "$K" ] && modinfo -F srcversion "$K" 2>/dev/null)
+[ "$SL" = "$SD" ] && echo "VRTC_LIVE=matches-disk" || echo "VRTC_LIVE=SKEW live=$SL disk=$SD"
 # phy-relink hook (post-resume network self-recovery)
 [ -f /usr/lib/systemd/system-sleep/10-phy-relink ] \
   && echo "PHY_RELINK=deployed" || echo "PHY_RELINK=MISSING"
@@ -62,7 +67,9 @@ v(){ k=$(echo "$OUT" | grep "^$1=" | head -1 | cut -d= -f2-)
      case "$k" in *MISSING*|*DANGEROUS*|none|no) echo "FAIL $1=$k"; FAIL=1;; *) echo " ok  $1=$k";; esac; }
 v BUTTON_IRQ; v GPIO_KEYS; v POWERKEY; v RTC0; v PHY_RELINK
 case "$OUT" in *"VRTC=not-loaded"*|*"RTC0=MISSING"*) echo "FAIL VRTC module not live"; FAIL=1;; esac
-case "$OUT" in *"SLEEP_CONF="*no*) echo "FAIL AllowSuspend=no still set somewhere"; FAIL=1;; esac
+case "$OUT" in *"VRTC_LIVE=SKEW"*) echo "FAIL live vrtc != disk (initramfs stock copy wins at boot) — rerun deploy-vrtc-patch.sh (regenerates initramfs) + reboot"; FAIL=1;; esac
+# exact-token match: AllowSuspendThenHibernate=no must NOT trip this check
+case "$OUT" in *"AllowSuspend=no"*) echo "FAIL AllowSuspend=no still set somewhere"; FAIL=1;; esac
 case "$OUT" in *"BOOST_NODE=present(disabled)"*|*"BOOST_NODE=absent"*) : ;; *) echo "FAIL cpu-boost NOT disabled"; FAIL=1;; esac
 case "$OUT" in *"WAKEALARM=[]"*|*"WAKEALARM=[0]"*) : ;; *) echo "WARN stale wakealarm armed — clear before any suspend test";; esac
 
