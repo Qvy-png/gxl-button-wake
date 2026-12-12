@@ -6,7 +6,7 @@ The fleet's blocking mystery: RTC alarm wake is **intermittent** — it survived
 dies across suspend — proven). This doc is the code-level RE; experiments
 that discriminate the hypotheses are EXP-E (existing) and EXP-F (new).
 
-## Fact 1 — the mainline driver programs the hardware alarm ONLY at suspend-noirq
+## Fact 1 — the mainline driver programs the hardware alarm ONLY during device suspend
 
 `drivers/rtc/rtc-meson-vrtc.c` (unchanged from 5.2 through 7.4-rc5, verified
 identical in three local trees incl. the fleet's base):
@@ -14,8 +14,12 @@ identical in three local trees incl. the fleet's base):
 - `meson_vrtc_set_alarm()` — called by `rtcwake`/wakealarm sysfs — **only
   stores `vrtc->alarm_time` in software**. No hardware write, no IRQ.
 - `meson_vrtc_alarm_irq_enable()` — only sets a software flag.
-- The **hardware write happens in `meson_vrtc_suspend()`** (suspend_noirq
-  phase, i.e. after userspace freeze and all device suspends):
+- The **hardware write happens in `meson_vrtc_suspend()`**, registered via
+  `SIMPLE_DEV_PM_OPS` — i.e. the **regular suspend phase** (dpm_suspend walk,
+  after userspace freeze, before noirq). CORRECTION 17:1x tick: earlier text
+  said suspend_noirq; the callback is plain suspend. The elapsed-window
+  argument is unchanged — the window is arming→vrtc-suspend-point, which
+  still includes the freeze plus every device suspend ordered before rtc:
   ```c
   alarm_secs = vrtc->alarm_time - local_time;
   if (alarm_secs > 0)
@@ -39,7 +43,7 @@ aml-3's 15 s failure. It does **not** explain aml-4's 240 s failure unless
 suspend entry took > 240 s (unlikely).
 
 Secondary variant (H4): `alarm_secs` is computed from CLOCK_REALTIME at
-noirq time — a chrony/NTP step between arming and suspend entry skews it
+vrtc-suspend time — a chrony/NTP step between arming and suspend entry skews it
 (armed on a box whose RTC reset to 1970 and got stepped: alarm lands in the
 "past"). Fleet boxes have no RTC battery — wall clock is meaningless until
 NTP settles, so early-boot suspend tests are extra-exposed.
@@ -61,14 +65,33 @@ knob — likely the BL30 suspend timeout". Address identity now proven:
 
 So the vendor "time_out" is not a separate BL30 clamp — it is the **same
 single countdown register** the kernel RTC alarm uses. The vendor Android
-flow writes it before suspend; the mainline flow writes it at suspend-noirq.
-Whoever writes last before BL30 latches wins.
+flow writes it before suspend; the mainline flow writes it during device
+suspend. Whoever writes last before BL30 latches wins.
+
+## Fact 3 — fleet-kernel config facts (17:1x tick, verified in rouge 7.2 worktree)
+
+- `CONFIG_RTC_DRV_MESON_VRTC=m` — the vrtc driver is a **module** on the
+  fleet kernel. If it is not loaded at suspend time, there is NO alarm write
+  at all and every suspend is a guaranteed brick. All exp scripts now
+  pre-check `/sys/class/rtc/rtc0/wakealarm` exists before touching anything.
+- EXP-F's clear step is sound: `wakealarm_store(0)` (drivers/rtc/sysfs.c)
+  goes through the disable branch → `rtc_set_alarm(enabled=0)` →
+  `meson_vrtc_set_alarm()` stores `alarm_time = 0` → the driver's suspend
+  skips the HW write → the ko's pre-written countdown survives untouched.
+- `meson_vrtc_resume()` unconditionally zeroes `alarm_time` AND the HW
+  register — so an early button-wake after a pre-written backstop leaves no
+  stale countdown behind.
+- Safety patch `patches/0001-*` verified `git apply --check` CLEAN against
+  the actual fleet worktree (7.2__meson64__arm64), not just 7.4-rc5.
+- Backstop upgrade path once EXP-F validates: exp-ab.sh's RTC backstop can
+  move from "≤8 s rtcwake (elapsed-window exposed)" to "pre-write 60 s via
+  ko debug attr" — the pre-write removes the window that killed aml-1.
 
 ### Consequence (Hypothesis H2 — BL30 interaction)
 If BL30's SYSTEM_SUSPEND handler reads/clears/reprograms 0xc81000a8 during
-suspend entry (after the kernel's noirq write), the kernel's alarm is
+suspend entry (after the kernel's suspend-phase write), the kernel's alarm is
 clobbered → wake never fires, at ANY duration. Intermittency would then be
-a race between the noirq write and BL30 entry. This is the only remaining
+a race between the suspend write and BL30 entry. This is the only remaining
 candidate that explains aml-4's 240 s failure. Untestable without a board;
 EXP-F discriminates it.
 
@@ -84,7 +107,7 @@ countdown via the test ko's writable `debug` attr (same register, written
 from userspace BEFORE the freeze), clear any vrtc alarm so the driver's
 suspend path skips its write, then `systemctl suspend`:
 ```
-echo 0 > /sys/class/rtc/rtc0/wakealarm      # vrtc alarm_time = 0 → noirq write skipped
+echo 0 > /sys/class/rtc/rtc0/wakealarm      # vrtc alarm_time = 0 → suspend write skipped
 echo 60 > /sys/kernel/gxl_wake/debug       # HW countdown = 60 s, written pre-freeze
 cat /sys/kernel/gxl_wake/debug             # readback proves write stuck
 systemctl suspend                           # wake at ~60 s?

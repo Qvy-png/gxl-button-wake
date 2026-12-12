@@ -35,9 +35,14 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
   BL30 suspend timeout. Hypothesis: alarms beyond time_out never fire because BL30 aborts or
   clamps the suspend. EXP-E now tests this (probe debug_reg before/after; settimeout rung).
   **CORRECTED 2026-12-12 16:4x: debug_reg 0xc81000a8 is NOT a separate BL30 timeout — it IS
-  the VRTC alarm register the mainline rtc-meson-vrtc driver writes at suspend_noirq
+  the VRTC alarm register the mainline rtc-meson-vrtc driver writes during device suspend
   (address identity proven 3 ways, see docs/alarm-wake-flakiness-analysis.md). The real
   mechanism is the write-at-suspend elapsed-window (H1) + possible BL30 clobber (H2).**
+  UPDATE 17:1x tick (source-verified in fleet worktree): the write is plain-suspend
+  (SIMPLE_DEV_PM_OPS), NOT noirq; CONFIG_RTC_DRV_MESON_VRTC=m (module must be loaded
+  or every suspend bricks — all exp scripts now pre-check rtc0); wakealarm=0 proven to
+  zero vrtc->alarm_time so EXP-F's pre-write survives; -EBUSY patch git-apply-checks
+  clean against the 7.2 fleet worktree itself.
 - **RuntimeWatchdog does NOT survive deep suspend** (2026-12-12, aml-4 proven + code:
   meson_gxbb_wdt_suspend stops the wdt via SET_SYSTEM_SLEEP_PM_OPS). A board stuck in suspend
   with no working wake source stays dark until PHYSICAL power cycle — on every fleet box.
@@ -61,7 +66,7 @@ INTERMITTENT, not duration-only). No board in the fleet is safe for unattended s
 until the alarm flakiness is root-caused (EXP-E time_out lead still open).
 **ROOT-CAUSE BREAKTHROUGH 2026-12-12 16:4x (board-independent tick):** mainline
 rtc-meson-vrtc.c RE done (docs/alarm-wake-flakiness-analysis.md) — the driver
-programs the HW alarm ONLY at suspend_noirq as a RELATIVE countdown; if suspend
+programs the HW alarm ONLY during device suspend as a RELATIVE countdown; if suspend
 entry eats the window (alarm_secs<=0) it prints an error and SUSPENDS WITH NO
 WAKE SOURCE (driver has no IRQ → no abort) = silent brick, exactly aml-1's
 signature (busy 1GB box, H1). Also proven: debug_reg 0xc81000a8 IS the VRTC

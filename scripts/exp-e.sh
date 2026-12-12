@@ -26,6 +26,9 @@ exec >>"$LOG" 2>&1
 echo "=== $(date -Is) START mode=$MODE d=$D FORCE=${FORCE:-0}"
 
 lsmod | grep -q gxl_wake_test || { echo "FATAL: gxl-wake-test.ko not loaded"; exit 1; }
+# vrtc is a MODULE on the fleet kernel (CONFIG_RTC_DRV_MESON_VRTC=m): if it
+# isn't loaded, suspend has NO alarm write path at all -> guaranteed brick.
+[ -e /sys/class/rtc/rtc0/wakealarm ] || { echo "FATAL: no /sys/class/rtc/rtc0/wakealarm — meson-vrtc module not loaded"; exit 1; }
 
 case "$MODE" in
 probe)

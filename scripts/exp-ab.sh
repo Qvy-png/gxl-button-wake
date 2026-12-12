@@ -35,6 +35,9 @@ systemctl daemon-reload
 
 # ko is inert at load; loads only once
 lsmod | grep -q gxl_wake_test || insmod "$KO"
+# vrtc is a MODULE on the fleet kernel (CONFIG_RTC_DRV_MESON_VRTC=m): if it
+# isn't loaded, suspend has NO alarm write path at all -> guaranteed brick.
+[ -e /sys/class/rtc/rtc0/wakealarm ] || { echo "FATAL: no /sys/class/rtc/rtc0/wakealarm — meson-vrtc module not loaded"; exit 1; }
 
 echo "exit_reg before: $(cat /sys/kernel/gxl_wake/exit)"
 [ "$ARM" = 6 ] && echo 6 > /sys/kernel/gxl_wake/arm
