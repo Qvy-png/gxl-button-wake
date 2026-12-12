@@ -731,6 +731,32 @@ NEXT-BOOT CHECKLIST for aml-2:
    NEXT: .136+.197 power cycles (user) → EXP-G on .197 (serial) → EXP-A/B press rounds on
    .104 or .136 with user at bench (docs/button-test-guide.md).
 
+## TICK 2026-12-12 23:5x→00:0x (.104/.178 UP, .136/.197 dark; no power cycle yet):
+   .104 LIVE PROBE — ALARM REG IS A STATIC LATCH WHILE AWAKE + EXP-G SCRIPTED.
+   - M2 rate test attempted WITHOUT suspend on .104 (ko b56b4cb2 live, debug attr RW):
+     wrote 1048576 to 0xc81000a8, read back 6× over 5 s — value NEVER decremented
+     (0x00100000 every read), clean write-back to 0. ⇒ the countdown is consumed ONLY
+     by BL30 during suspend; tick rate is NOT observable while awake ⇒ EXP-G (across
+     suspend) remains the only rate proof. SIDE WIN: the pre-write SURVIVES awake time
+     (latched, not self-clearing) — the prerequisite for EXP-G Stage 2's ko pre-write
+     form is now proven on live silicon.
+   - Gate check: a V=8 pre-write suspend on .104 was considered and REJECTED — its
+     only failure mode (pre-write doesn't latch into BL30) = DARK on the one board
+     the user cannot power-cycle today; stays a user-present test inside EXP-G.
+   - NEW `scripts/exp-g.sh <ip> [--prewrite V]` (FORCE=1-gated, all vrtc gates reused
+     from exp-f-prod: disk-md5 + functional 0002 marker + ko-live for Stage 2):
+     Stage 1 = plain 60s alarm rerun on .197 WITH UART as witness (resume logs vs
+     silence discriminates "woke-in-ms + resume crash" from "never fired" — settles
+     the OPEN CONTRADICTION); Stage 2 = wakealarm cleared + `debug` pre-write V=32768
+     + suspend: M2 predicts ~1.0 s freeze (dmesg PM stamps), seconds theory predicts
+     DARK — the clean rate proof, and no RTC backstop is possible in Stage 2 (rtcwake's
+     0002 arm-time write clobbers V — same register; documented in header).
+     Wrapper + both embedded bodies sh/bash -n clean. UART arm recipe in header
+     (python3 -u, one-process-per-port rule).
+   NEXT: .197 power cycle (user) → arm UART → FORCE=1 exp-g.sh .197 (Stage 1) →
+   FORCE=1 exp-g.sh .197 --prewrite 32768 (Stage 2); .136 power cycle → EXP-A/B
+   press rounds with user at bench.
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?
