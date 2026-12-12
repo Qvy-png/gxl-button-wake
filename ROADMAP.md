@@ -48,6 +48,15 @@ aml-1 (.104) = production, read-only.
 => Board-INDEPENDENT work DONE 2026-12-12 14:3x: Phase 1 AO wake RE COMPLETE
    (docs/phase1-ao-wake-re.md) — wake is a BL30 firmware feature, NOT an AO-intc irqchip DT
    node. Experiment queue EXP-A..E ready for first live board.
+=> RE-CHECK 2026-12-12 15:1x tick: all three still dark (aml-3 UART re-probed silent —
+   no power cycle happened yet). Board-independent work this tick:
+   (a) docs/exp-runbook.md written — first-live-board one-shot procedure (press-window
+       coordination ≤8s, DTB-bind precheck, EXP-A→B→C→D flow);
+   (b) aml-1 READ-ONLY recon de-risked EXP-C: /proc/iomem shows AO block claims end at
+       ir@580 (c81005bf) — 0xc81009880 UNCLAIMED by any driver, so ao_peek collision is
+       impossible (only residual risk = secure-trap SError, costs just the 8s alarm return);
+       SCPI mailbox live on fleet kernel (mailbox@c883c404 claimed, scpi_sensors hwmon bound)
+       → WAKEUP_REASON_GET/CLR 0x30/0x31 available to the final driver via scpi_protocol API.
 => TOOLING READY 2026-12-12 15:1x (no-board tick): EXP-B/C/D test ko written + built —
    `src/gxl-wake-test/gxl-wake-test.c` (inert at load; sysfs /sys/kernel/gxl_wake/:
    `arm` = SMC 0x82000042 issued immediately AND re-issued at PM_SUSPEND_PREPARE (one-shot,
