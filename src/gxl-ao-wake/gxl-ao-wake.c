@@ -75,7 +75,19 @@ struct gxl_ao_wake {
 	struct notifier_block pm_nb;
 	u32 reason;
 	u32 keycode;
+	u32 pre_exit;			/* exit nibble snapshot at suspend entry */
 };
+
+/*
+ * KNOWN GAP vs vendor: gpio_keypad.c calls scpi_clr_wakeup_reason() after
+ * synthesizing the key; we cannot — scpi_send_message() is static in the
+ * fleet tree (only get_scpi_ops is exported, no raw-command slot), so the
+ * SCPI-side reason latch stays set. Consequence is benign for this project
+ * (a sticky power-key watch only re-arms what we want armed anyway), but
+ * EXP-D must confirm exit_reg is rewritten per wake: if it is stale across
+ * wake types, the pre_exit snapshot below is what distinguishes a real
+ * button wake from a phantom one.
+ */
 
 static u32 resume_method(const struct gxl_ao_wake *aw)
 {
@@ -95,7 +107,7 @@ static void arm_wake_smc(const struct gxl_ao_wake *aw)
 	}
 
 	arm_smccc_smc(AML_SMC_SUSPEND_REASON, aw->reason, 0, 0, 0, 0, 0, 0, &res);
-	dev_info(aw->dev, "wake SMC reason=%u -> a0=%ld (0=accepted)\n",
+	dev_info(aw->dev, "wake SMC reason=%u -> a0=%lu (0=accepted)\n",
 		 aw->reason, res.a0);
 }
 
@@ -106,12 +118,21 @@ static int gxl_ao_wake_pm_notify(struct notifier_block *nb,
 
 	switch (event) {
 	case PM_SUSPEND_PREPARE:
-		if (device_may_wakeup(aw->dev))
+		if (device_may_wakeup(aw->dev)) {
+			aw->pre_exit = resume_method(aw);
 			arm_wake_smc(aw);
+		}
 		break;
 	case PM_POST_SUSPEND:
-		if (device_may_wakeup(aw->dev) && resume_method(aw) == aw->reason) {
-			dev_info(aw->dev, "resumed by power key — synthesizing keycode %u\n",
+		if (!device_may_wakeup(aw->dev))
+			break;
+		if (resume_method(aw) == aw->reason) {
+			/* pre_exit == reason => nibble already read this before
+			 * suspend entry: log the ambiguity, still synthesize
+			 * (vendor semantics); EXP-D forensics use this line. */
+			dev_info(aw->dev, "resumed by power key (pre-suspend nibble was %u%s) — synthesizing keycode %u\n",
+				 aw->pre_exit,
+				 aw->pre_exit == aw->reason ? ", STALE-AMBIGUOUS" : "",
 				 aw->keycode);
 			input_report_key(aw->input, aw->keycode, 1);
 			input_report_key(aw->input, aw->keycode, 0);

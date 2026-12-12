@@ -13,7 +13,8 @@
 # if insmod fails the script restores the original and reboots instead.
 set -e
 IP=${1:?usage: deploy-vrtc-patch.sh <board-ip> [ko-path]}
-KO=${2:-/home/qvy/.hermes/cache/scratch/rtc-meson-vrtc-patched.ko}
+KO=${2:-$(cd "$(dirname "$0")/.." && pwd)/artifacts/rtc-meson-vrtc-patched.ko}
+[ -f "$KO" ] || KO=/home/qvy/.hermes/cache/scratch/rtc-meson-vrtc-patched.ko
 [ -f "$KO" ] || { echo "ko not found: $KO"; exit 1; }
 MD5=$(md5sum "$KO" | cut -d' ' -f1)
 

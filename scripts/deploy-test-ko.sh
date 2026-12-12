@@ -6,7 +6,8 @@ set -e
 IP=$1
 [ -z "$IP" ] && { echo "usage: $0 <board-ip>"; exit 1; }
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-KO=${KO:-/home/qvy/.hermes/cache/scratch/gxl-wake-test.ko}
+KO=${KO:-$(cd "$(dirname "$0")/.." && pwd)/artifacts/gxl-wake-test.ko}
+[ -f "$KO" ] || KO=/home/qvy/.hermes/cache/scratch/gxl-wake-test.ko
 
 KVER=$(ssh -o BatchMode=yes root@$IP 'uname -r')
 echo "board kernel: $KVER"

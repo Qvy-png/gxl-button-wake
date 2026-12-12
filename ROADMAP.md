@@ -255,6 +255,32 @@ NEXT-BOOT CHECKLIST for aml-2:
    NEXT when a board returns: `scripts/first-boot.sh <ip> --deploy` →
    accept-vrtc.sh on .197 (serial) → EXP-F 60s → EXP-E ladder.
 
+## TICK 2026-12-12 18:2x (all 4 boards dark — ping sweep + aml-3 UART ttyUSB0 re-probed
+   SILENT again, no power cycle yet): board-independent — PRE-BOARD CODE REVIEW of the
+   production driver `src/gxl-ao-wake` + artifact hardening:
+   - Enum assumption VERIFIED: vendor gpio_keypad.c compares `get_resume_method()`
+     against the SAME pm.h enum (POWER_KEY_WAKEUP=6) we pass to the SMC → the driver's
+     `resume_method == reason` comparison is vendor-grounded, not guessed.
+   - EXP-C contingency encoding VERIFIED vs mainline irq-meson-gpio.c:396 — EDGE_FALLING
+     = set BOTH edge-bit BIT(ch) and low-bit BIT(16+ch) (filter inverts for GIC); our
+     contingency write matches (RMW preserved).
+   - GAP FOUND: vendor synthesizes then calls `scpi_clr_wakeup_reason()`; we cannot —
+     `scpi_send_message()` is static in the fleet tree (Module.symvers exports only
+     `get_scpi_ops`, no raw-command slot). Documented as KNOWN GAP in driver; benign
+     here (sticky power-key watch only re-arms what we want armed). Mitigation added:
+     `pre_exit` nibble snapshot at PM_SUSPEND_PREPARE + STALE-AMBIGUOUS log line at
+     resume = EXP-D forensics for whether exit_reg is rewritten per wake type.
+   - Minor: `%ld`→`%lu` for res.a0; PM_POST_SUSPEND no longer logs "not power-key"
+     when device isn't wakeup-armed.
+   - ko REBUILT (BTF guard passed, vermagic 7.2.15-edge-meson64 ✓): md5 52dcef9c29c627e5068b005025117d9b
+     (supersedes 9acd7f1c from 17:2x).
+   - ARTIFACT PRUNE PROTECTION: all three verified kos now committed under `artifacts/`
+     (scratch dir is 24h-pruned); deploy-test-ko.sh + deploy-vrtc-patch.sh default to
+     repo artifacts with scratch fallback. Kit md5 ledger: gxl-wake-test 1421cff3,
+     rtc-meson-vrtc-patched e544347f, gxl-ao-wake 52dcef9c.
+   NEXT when a board returns: unchanged — `scripts/first-boot.sh <ip> --deploy` →
+   accept-vrtc.sh on .197 (serial) → EXP-F 60s → EXP-E ladder.
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?
