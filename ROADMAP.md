@@ -351,6 +351,30 @@ NEXT-BOOT CHECKLIST for aml-2:
    plain `rtcwake -m no -s 60` with 0002 ko live) → EXP-E ladder; EXP-D
    verdict now self-labeling via ko dmesg line.
 
+## TICK 2026-12-12 19:4x (all 4 boards dark — ping sweep + aml-3 UART ttyUSB0 re-probed
+   SILENT, no power cycle): board-independent — VENDOR SUSPEND/RESUME FLOW AUDIT
+   (docs/vendor-vrtc-alarm-re.md addenda):
+   - Assignment audit: vendor globals `wakeup`/`wakeup_time` are written ONLY via
+     debugfs → the aml_vrtc_suspend alarm re-write and the vrtc-resume
+     KEY_POWER synthesis are DEBUG HOOKS, not production flow. Production
+     arming = set-time write ONLY (H2 disfavored even harder); production
+     button synthesis = gpio_keypad RESUME (what gxl-ao-wake copies). Caught
+     a mid-tick misread of mine before it reached the ROADMAP — the suspend-time
+     re-write looks like vendor dual-write but is gated off.
+   - Mainline parity CONFIRMED: fleet-tree meson_vrtc_resume() already zeroes
+     alarm reg + alarm_time (diffed vs 6.18 worktree source) → no stale-
+     countdown phantom-wake gap; 0002 needs no resume-side change.
+   - gx_pm.c: suspend entry (meson_gx_suspend = arm_cpuidle_suspend) carries NO
+     wake-reason arg — arming is exclusively the standalone SMC 0x82000042
+     issued pre-entry via sysfs store → validates gxl-ao-wake's
+     PM_SUSPEND_PREPARE arm timing (same position as vendor expectation).
+   Kit md5 ledger unchanged (gxl-wake-test b56b4cb2, rtc-meson-vrtc-patched
+   985e62b9, gxl-ao-wake 52dcef9c). Board-gated chain unchanged.
+   NEXT when a board returns: `scripts/first-boot.sh <ip> --deploy` →
+   accept-vrtc.sh on .197 (serial) → EXP-F 60s (production form: plain
+   `rtcwake -m no -s 60` with 0002 ko live) → EXP-E ladder; EXP-A/B press
+   rounds per docs/exp-runbook.md + docs/button-test-guide.md.
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?

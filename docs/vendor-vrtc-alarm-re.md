@@ -42,11 +42,47 @@ flow proves on real fleet silicon + BL30:
   RTC_WAKEUP/AUTO_WAKEUP (`send_power_btn_wakeup()`) + `scpi_clr_wakeup_reason()`
   — the exact resume-synthesis pattern our `gxl-ao-wake` driver copies.
 
-Vendor `aml_vrtc_suspend()` does NOT write the alarm (only an optional
-debugfs `wakeup_time` knob + `scpi_set_vrtc(now)` to hand the wall clock to
-BL30); `aml_vrtc_resume()` zeroes the alarm register. Note the vendor never
-clears the HW register on alarm DISABLE — a stale countdown can outlive
+Vendor `aml_vrtc_suspend()` does NOT write the alarm in production (only an
+optional debugfs `wakeup_time` knob + `scpi_set_vrtc(now)` to hand the wall
+clock to BL30); `aml_vrtc_resume()` zeroes the alarm register. Note the vendor
+never clears the HW register on alarm DISABLE — a stale countdown can outlive
 `wakealarm=0` there; our 0002 fixes that properly.
+
+### Verification addendum (19:4x tick — assignment audit of the two hooks)
+
+A re-read of the full source confirms both suspend/resume "extra" behaviors are
+**debugfs-gated test hooks, not production flow**: the globals `wakeup` and
+`wakeup_time` are declared `static int = 0` and are assigned ONLY through
+`debugfs_create_u32("wakeup"|"wakeup_time", ...)` — no production code path
+writes them (`aml_vrtc_set_alarm` calls `set_wakeup_time()` directly without
+storing the global). Consequences:
+
+- the `if (wakeup_time > 0) set_wakeup_time(wakeup_time)` refresh inside
+  `aml_vrtc_suspend()` never fires in stock Android → the set-time write is
+  the ONLY production arming → H2 (BL30 clobber at entry) is disfavored even
+  harder: a future reader must NOT mistake the gated re-write for vendor
+  distrust of the set-time write;
+- the `send_power_btn_wakeup()` call in `aml_vrtc_resume()` is likewise gated
+  by the debugfs `wakeup` flag → the vrtc driver does NOT auto-synthesize
+  KEY_POWER on RTC wake in production. The production button synthesis lives
+  in `gpio_keypad` RESUME (see phase1-ao-wake-re.md) — which is exactly the
+  pattern our `gxl-ao-wake` copies (synthesize for button(6) only; we
+  deliberately do NOT synthesize on alarm wakes — nothing on a headless fleet
+  box consumes them);
+- `set_wakeup_time(0)` at resume = mainline parity CONFIRMED: the fleet-tree
+  `meson_vrtc_resume()` already zeroes the register + `alarm_time` (verified
+  against the 6.18 worktree source) → no stale-countdown phantom-wake gap,
+  nothing to add to 0002.
+
+### Suspend-entry SMC independence (gx_pm.c, same tick)
+
+`meson_gx_suspend()` = `arm_cpuidle_suspend(max_idle_lvl)` — the suspend entry
+itself carries NO wake-reason argument; arming is exclusively the standalone
+SMC `0x82000042(reason)` issued from `suspend_reason_store()` (a sysfs store,
+i.e. vendor expects it BEFORE/independent of the suspend). This validates the
+`gxl-ao-wake` design choice: issue the arm SMC at `PM_SUSPEND_PREPARE`
+(after userspace suspend request, before device suspend / freeze) — same
+"before entry" position the vendor sysfs store occupies.
 
 **Production consequence → `patches/0002-rtc-meson-vrtc-program-alarm-at-arm-time.patch`**:
 port the vendor arm-time write into the mainline driver (plus HW clear on
