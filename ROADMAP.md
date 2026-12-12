@@ -197,6 +197,23 @@ NEXT-BOOT CHECKLIST for aml-2:
    0xc81000a8 at plain-suspend — same units as the ko write; wakealarm=0 → alarm_time=0
    → driver write skipped → pre-write survives. EXP-F/E/A/B remain board-gated.
 
+## TICK 2026-12-12 17:4x (all 4 boards still dark; UART ttyUSB0 + ttyACM0 both silent —
+   aml-3 truly asleep, no power cycle yet): board-independent — PATCHED vrtc SAFETY .ko
+   BUILT + BINARY-VERIFIED: `src/rtc-meson-vrtc/` (worktree driver copy + patches/0001
+   -EBUSY return), built via build-ko.sh vs rouge 7.2 worktree → vermagic
+   7.2.15-edge-meson64 ✓, md5 e544347f5ea234584d8587499dbe7714
+   (scratch/rtc-meson-vrtc-patched.ko); objdump proves `mov w0,#-16` right after the
+   _dev_err call in meson_vrtc_suspend. 15 undefined syms = same set as stock (patch adds
+   no symbols). `scripts/deploy-vrtc-patch.sh <ip>` written: md5-verified scp, .orig
+   backup, live rmmod+insmod swap with auto-restore-on-failure, else on-disk stage +
+   reboot; acceptance test documented in header (elapsed-alarm suspend must be REFUSED —
+   run on serial board first). THIS KO IS THE UNBLOCKER: once live, an eaten alarm window
+   refuses suspend instead of silently bricking → re-gates unattended EXP-A/B/F on
+   no-serial benches (aml-2/aml-1) after acceptance on aml-3 (serial).
+   NEXT when a board returns: (0) deploy+accept vrtc patch (aml-3 serial first),
+   (1) EXP-F 60s run on aml-3, (2) EXP-E ladder with `echo 'file rtc-meson-vrtc.c +p'`
+   dynamic-debug on.
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?

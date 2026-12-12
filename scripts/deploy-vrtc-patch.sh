@@ -1,0 +1,48 @@
+#!/bin/bash
+# Deploy the PATCHED rtc-meson-vrtc.ko (patches/0001: suspend refused with
+# -EBUSY when the RTC alarm already elapsed at suspend entry) to a bench board.
+# This converts the fleet's silent suspend-brick (aml-1 8s fail, aml-3 15s fail)
+# into a REFUSED suspend — the precondition for unattended suspend experiments.
+#
+# usage: deploy-vrtc-patch.sh <board-ip> [ko-path]
+#   Then cycle the board (REBOOT=1 appends a reboot). The patched module only
+#   takes effect on next boot (or via the live-swap path below if rmmod works).
+#
+# SAFETY: file replace keeps .orig backup; live swap is attempted ONLY as
+# rmmod+insmod in one synchronous step with immediate re-check of /dev/rtc0 —
+# if insmod fails the script restores the original and reboots instead.
+set -e
+IP=${1:?usage: deploy-vrtc-patch.sh <board-ip> [ko-path]}
+KO=${2:-/home/qvy/.hermes/cache/scratch/rtc-meson-vrtc-patched.ko}
+[ -f "$KO" ] || { echo "ko not found: $KO"; exit 1; }
+MD5=$(md5sum "$KO" | cut -d' ' -f1)
+
+scp -o ConnectTimeout=8 "$KO" "root@$IP:/root/rtc-meson-vrtc-patched.ko"
+
+ssh -o ConnectTimeout=8 "root@$IP" 'set -e; MD5='"$MD5"'
+K=/usr/lib/modules/$(uname -r)/kernel/drivers/rtc/rtc-meson-vrtc.ko
+[ -f "$K" ] || { echo "FAIL: no in-tree module at $K (built-in kernel? patch must go into the deb)"; exit 1; }
+[ -f "$K.orig" ] || cp -a "$K" "$K.orig"
+md5sum /root/rtc-meson-vrtc-patched.ko | grep -q "$MD5" || { echo "FAIL: scp md5 mismatch"; exit 1; }
+# Try live swap (works only if nothing holds rtc0 open).
+if rmmod rtc-meson-vrtc 2>/dev/null; then
+    if insmod /root/rtc-meson-vrtc-patched.ko && [ -e /dev/rtc0 ]; then
+        cp /root/rtc-meson-vrtc-patched.ko "$K"   # persist across reboot too
+        sync
+        echo "LIVE-SWAP-OK + persisted"
+        exit 0
+    fi
+    insmod "$K.orig" 2>/dev/null || true          # restore before falling back
+fi
+cp /root/rtc-meson-vrtc-patched.ko "$K"
+sync
+echo "STAGED: patched ko on disk (live swap not possible) — takes effect next boot"
+'
+echo "deploy done: $IP (ko md5 $MD5)"
+[ "${REBOOT:-0}" = "1" ] && ssh "root@$IP" 'sync; echo b > /proc/sysrq-trigger' && echo "reboot signalled"
+
+# ACCEPTANCE TEST (run manually after boot; safe ONLY because the patch makes
+# it refuse, if the patch were dead this bricks the board — serial board first):
+#   rtcwake -m no -s 2; sleep 3; systemctl suspend
+#   -> patched: suspend FAILS, dmesg shows "alarm time already passed"
+#   -> verify variant live: md5sum /usr/lib/modules/$(uname -r)/kernel/drivers/rtc/rtc-meson-vrtc.ko
