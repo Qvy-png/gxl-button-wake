@@ -57,6 +57,9 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-12 23:5x): .136 + .197 dark awaiting power cycle;
+   .104 + .178 UP. See TICK 23:2x→23:5x for the ALARM-UNITS discovery that reframes the
+   whole flakiness model. Was:
 ## CURRENT BLOCKER: .197 dark (EXP-F 60s brick, expected class — needs user power cycle;
    on-disk fully armed, cold boot returns it patched-live). Other 3 boards UP + PATCHED-live
    (.136 button-armed primary bench; .104/.178 ready). Was: ALL FOUR boards dark awaiting
@@ -686,6 +689,48 @@ NEXT-BOOT CHECKLIST for aml-2:
    press rounds can run on .136 (patched-live now, button armed, backstop ≤8s
    trustworthy) — needs user at the bench for the physical GPIOAO_7→GND short.
 
+## TICK 2026-12-12 23:2x→23:5x (.136/.178/.104 UP, .197 dark; ended with .136 DARK —
+   no-alarm suspend, needs power cycle): **EXP-D CLOSED + ALARM-UNITS DISCOVERY (M2) —
+   reframes the entire flakiness model. 3 suspend runs, 2 boards.**
+   - EXP-D on .104 (proven-safe 8s recipe, ko gxl-wake-test b56b4cb2 live, dyndbg on):
+     board resumed, `exit_reg 0x03b00000→0x73b00000` ⇒ **nibble 7 = AUTO(time_out), NOT
+     RTC(3)** — first live exit_reg readout; rewritten per wake; RE {3,7}=alarm-family rule
+     field-proven. Second run on .104 + one on .136: same nibble 7.
+   - **FREEZE-DURATION MEASUREMENT (the thing never measured until now):** kernel timestamps
+     + uptime↔wall cross-check (lost ≈0.4-1s ⇒ arch timer SURVIVES deep suspend, kernel
+     timestamps are truthful across freeze): run1 .104 froze ~2ms, run2 .104 ~15ms,
+     run3 .136 ~13ms — **every "8s alarm wake" actually woke in milliseconds.**
+   - Vendor source check: aml_vrtc_set_alarm writes RELATIVE SECONDS (same as mainline) —
+     so the ms-fire is a HW/BL30 unit property, not a vendor-vs-mainline divergence.
+     **MODEL M2: the 0xc81000a8 countdown is consumed as fast ticks (~32.768 kHz), not
+     seconds — value 9 ⇒ ~0.3ms ⇒ observed 13ms wake.** All historical "≤8s fires /
+     ≥15s dead" data was never duration-measured: the "fires" were ms-scale wakes.
+   - **EXP-A probe (no-alarm suspend on .136, quiet line): board stayed DARK ≥5 min** ⇒
+     no unconditional AO-GPIO/self-glitch wake without an armed register; the ms-wakes were
+     alarm-driven. irq32 +1 during run-3 window was ambient IR in the awake tail (60s awake
+     sample: line quiet). EXP-A (does a physical GPIOAO_7 edge wake from suspend?) STILL
+     OPEN — needs the user press round; button wake NOT yet proven.
+   - .136 consequence: dark now (no alarm = no wake source). On-disk fully armed (patched
+     vrtc initramfs-verified, button DTB v2, kos staged /root). .104/.178 UP as alternates
+     for tomorrow's press rounds (.104 reachable via wlan0 — end0 has NO CARRIER, phy-relink
+     failed 5 toggles both runs; cable may be unplugged at the wall panel).
+   - OPEN CONTRADICTION to settle on .197 (serial) first boot: if alarms fire in ms
+     regardless of value, why did .197 EXP-F (60s) + .178 (240s) stay DARK? Candidates:
+     (a) those boards woke in ms and CRASHED mid-resume (rouge-c marginal silicon — UART
+     log from the EXP-F window would show 'Enabling non-boot CPUs' vs pure silence:
+     RE-READ the saved EXP-F capture if any, else rerun), (b) M2 wrong and value matters
+     nonlinearly. EXP-G (new): on .197 with serial — plain `rtcwake -m no -s 60` + suspend,
+     watch UART for immediate resume logs; then `debug` pre-write V=32768 ⇒ M2 predicts
+     ~1.0s freeze (measurable via dmesg stamps), seconds-theory predicts 9h dark — run ONLY
+     with user present + power adapter in hand.
+   - Patch-series impact: 0001 (refuse elapsed) unaffected & still valid. 0002 (arm-time
+     write) semantics OK but the underlying unit bug means NO alarm duration works as
+     intended — a 0003 candidate (secs→ticks conversion ×32768) must wait for EXP-G rate
+     confirmation. Upstream posting kit: cover-letter claim must be re-worded — the
+     silent-brick fix claim stands (0001 HW-proven), but "wakes on time" was never true.
+   NEXT: .136+.197 power cycles (user) → EXP-G on .197 (serial) → EXP-A/B press rounds on
+   .104 or .136 with user at bench (docs/button-test-guide.md).
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?
@@ -693,7 +738,8 @@ NEXT-BOOT CHECKLIST for aml-2:
    see 20:0x tick) — deploy v3 + gxl-ao-wake.ko, no build needed.
 3. EXP-C: if B fails — ko ioremaps 0xc81009880, readback proves block; arm ch0 (PIN_SEL=7,
    EDGE_POL falling, clear STATUS), then repeat B.
-4. EXP-D (after ANY wake): read 0xc810023c>>28 resume-method nibble; cross-check pm.h enum.
+4. ~~EXP-D~~ DONE 2026-12-12 23:3x (see TICK): nibble=7 (AUTO) after alarm wake on 3/3 runs,
+   exit_reg rewritten per wake; side-discovery: freeze was ms-scale ⇒ alarm-units model M2.
 5. EXP-E: RTC duration ladder (5/8/15/25s) with exit_reg reads — may explain the ≤8s ceiling.
    TOOLING READY 15:3x: `scripts/exp-e.sh probe|<dur_s>|settimeout <v>` (refuses >8s without
    FORCE=1 — a lost wake costs a user power-cycle; run only in a user-present session).
