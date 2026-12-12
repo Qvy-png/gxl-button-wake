@@ -7,11 +7,14 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - **aml-2 (.136) = PRIMARY TEST BENCH** — **OFF since 2026-12-12 13:2x** (clean power-off
   triggered by injected KEY_POWER via logind — needs user power cycle; no serial tap).
   Button DTB v2 (irq-button form) ACTIVE and proven binding. Free to reboot/experiment. NO production duty.
-- **aml-4 (.178) = SECOND BENCH** — awake, fleet DTB (6.18 kernel), phy-relink hook deployed,
-  AllowSuspend=yes. NO serial tap — safety net = systemd RuntimeWatchdog=1min, but this is
-  UNVERIFIED across suspend: FIRST aml-4 suspend experiment must be the wdt-survives-suspend
-  check (suspend, no wake source, expect wdt reset + return ≤3min). If it does not return,
-  aml-4 is unsafe for suspend experiments — mark and stop. Never install untested modules here.
+- **aml-4 (.178) = SECOND BENCH — SUSPEND-EXPERIMENTS UNSAFE + DARK (2026-12-12)** —
+  wdt-survives-suspend check ran: board suspended cleanly (kernel 7.2.15-edge-meson64, NOT 6.18
+  as earlier noted), wdt armed (state=active, timeout=60, systemd RuntimeWatchdog=1min),
+  240s RTC backstop alarm armed — board STILL DARK at +450s. Verdict: RuntimeWatchdog does NOT
+  survive deep suspend (meson_gxbb_wdt_suspend() calls wdt stop in its PM suspend op — code +
+  empirical proof). NO board-side safety net for lost wakes exists on any fleet box.
+  aml-4 awaits user power cycle; after it returns it may be used for NON-suspend work only
+  (evtest/press-capture class) unless a proven short (≤8s) alarm backstop is acceptable.
 - aml-3 (.197) = final target — **SHELVED until user can power-cycle** (asleep since failed
   25s alarm; button DTB + AllowSuspend fix already deployed; UART on ttyUSB0). Ping-check
   opportunistically only.
@@ -20,6 +23,11 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 
 ## Established facts (do not re-derive)
 - Deep suspend + RTC alarm wake WORKS (8s alarms 2/2; 25s failed once — duration ladder pending)
+  — UPDATE 2026-12-12: 240s alarm FAILED to fire on aml-4 too. Working durations so far: only ≤8s.
+  Backstop alarms MUST be ≤8s (proven-fire); longer backstops are false security.
+- **RuntimeWatchdog does NOT survive deep suspend** (2026-12-12, aml-4 proven + code:
+  meson_gxbb_wdt_suspend stops the wdt via SET_SYSTEM_SLEEP_PM_OPS). A board stuck in suspend
+  with no working wake source stays dark until PHYSICAL power cycle — on every fleet box.
 - PHY stalls after resume (end0 no re-link) — fix deployed on aml-3: /usr/lib/systemd/system-sleep/10-phy-relink (UNVERIFIED e2e)
 - systemctl suspend blocked by /etc/systemd/sleep.conf.d/00-disable.conf AllowSuspend=no — FIXED both boards
 - Button DTB (rouge tree): gpio-keys GPIOAO_7 active-low KEY_POWER wakeup-source + bias-pull-up
@@ -31,7 +39,13 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
-## CURRENT BLOCKER: NONE — Phase 0 SOLVED 2026-12-12 13:2x
+## CURRENT BLOCKER: ALL bench boards dark awaiting user power-cycle (2026-12-12 13:5x)
+aml-2 (.136) dark since KEY_POWER poweroff; aml-4 (.178) dark since wdt check (see Board roles);
+aml-3 (.197) dark since failed 25s alarm. aml-1 (.104) = production, read-only.
+=> Board-dependent gates (evtest capture, Phase 1 wake test) are BLOCKED on user power cycles.
+=> Board-INDEPENDENT work proceeds: Phase 1 AO-intc RE on the host (vendor BSP + dumps).
+
+## Phase 0 SOLVED (2026-12-12 13:2x)
 Root cause of the gpio-keys EINVAL was NOT the GIC/SPI-64 collision theory:
 - gpio-keys GPIO-button form hardcodes `IRQF_TRIGGER_RISING|FALLING` (gpio_keys.c:599)
 - `gxl_params` = INIT_MESON8_COMMON_DATA → `support_edge_both=false` →
@@ -75,6 +89,8 @@ NEXT-BOOT CHECKLIST for aml-2:
 - [x] Phase 0: gpio-keys binds (aml-2: input0/event0 + irq 32 armed, 2026-12-12);
       evtest press capture pending aml-2 power cycle (indirect proof already: injected
       edge reached logind → poweroff)
+- [x] aml-4 wdt-survives-suspend gate: NEGATIVE (2026-12-12) — wdt dead across suspend,
+      aml-4 marked suspend-experiments-unsafe (see Board roles)
 - [ ] Phase 1: echo mem > /sys/power/state → jumper press → box wakes (aml-2 first, then aml-3)
 - [ ] phy-relink hook fires on resume → network self-recovers (journalctl -t phy-relink)
 - [ ] Duration ladder mapped (5/8/15/25s alarms, dynamic-debug alarm_secs capture)
