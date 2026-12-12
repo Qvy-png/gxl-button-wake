@@ -231,6 +231,30 @@ NEXT-BOOT CHECKLIST for aml-2:
    (1) EXP-F 60s run on aml-3, (2) EXP-E ladder with `echo 'file rtc-meson-vrtc.c +p'`
    dynamic-debug on.
 
+## TICK 2026-12-12 18:0x (all 4 boards still dark; aml-3 UART ttyUSB0 SILENT again;
+   ttyACM0 identified = Helios64's RP2040 button daemon (v5, answers `press|long|
+   holdup|release|status`) — NOT usable for fleet power cycles, HEVC journal already
+   proved this; Helios64 itself currently down): board-independent deliverables:
+   1. vrtc safety patch polished for posting: commit-message re-wrapped (checkpatch
+      75-col), stale "suspend_noirq" wording corrected to "suspend callback" in the
+      patch + exp-f.sh comments (matches the 17:1x SIMPLE_DEV_PM_OPS finding).
+      checkpatch vs rouge 7.2 meson worktree: 0 errors, only false-positive
+      "Unknown commit id 6ef35398e827" (commit VERIFIED present in that tree —
+      checkpatch git-lookup quirk in worktrees). `git apply --check` CLEAN.
+   2. NEW `scripts/first-boot.sh <ip> [--deploy]` — one-ssh recovery battery for the
+      moment a board returns: boot_id/uptime, gpio-keys bind + AO_7 irq armed,
+      HandlePowerKey=ignore, rtc0+vrtc live, stale-wakealarm warning, on-disk vrtc
+      md5 (patched vs stock), phy-relink hook, AllowSuspend, cpu-boost derate, ko
+      staging — PASS/FAIL verdict + deploy chain gate.
+   3. NEW `scripts/accept-vrtc.sh <ip>` — gated acceptance test for the patched ko:
+      arms an ELAPSED alarm then attempts suspend; PASS = suspend REFUSED. Hard
+      gates: on-disk md5 must equal patched build; non-serial boards need FORCE=1
+      (a stock-live module turns this test into the exact brick it detects);
+      uptime>20min ⇒ reboot-first warning (live-vs-disk module skew); clears the
+      stale elapsed alarm after the run (otherwise every later suspend refuses).
+   NEXT when a board returns: `scripts/first-boot.sh <ip> --deploy` →
+   accept-vrtc.sh on .197 (serial) → EXP-F 60s → EXP-E ladder.
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?

@@ -2,13 +2,14 @@ From: qvy <delaguilarobin5@gmail.com>
 Subject: [PATCH] rtc: meson-vrtc: abort suspend when the alarm has already elapsed
 
 meson_vrtc_set_alarm() only stores the alarm deadline in software; the
-hardware countdown is programmed later, in the suspend_noirq path, as a
-relative value (alarm_time - now). If device suspend entry takes longer
-than the remaining time to the alarm — easy on a loaded 1GB box, or after
-a CLOCK_REALTIME step — alarm_secs is <= 0, the driver prints an error and
-the suspend proceeds with NO wake source programmed. Since this driver
-never requests an IRQ, nothing aborts the suspend and nothing can wake the
-board except a physical power cycle.
+hardware countdown is programmed later, in the driver's suspend
+callback, as a relative value (alarm_time - now). If suspend entry
+takes longer than the remaining time to the alarm — easy on a loaded
+1GB box, or after a CLOCK_REALTIME step — alarm_secs is <= 0, the
+driver prints an error and the suspend proceeds with NO wake source
+programmed. Since this driver never requests an IRQ, nothing aborts
+the suspend and nothing can wake the board except a physical power
+cycle.
 
 Observed in the field (Amlogic GXLX2 fleet, kernel 7.2.x): `rtcwake -m no
 -s 8 && systemctl suspend` intermittently left the box dark permanently;

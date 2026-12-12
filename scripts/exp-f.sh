@@ -5,7 +5,7 @@
 #
 # WHY: 0xc81000a8 is BOTH the vendor "time_out" knob AND the mainline VRTC
 # alarm register (see docs/alarm-wake-flakiness-analysis.md). The mainline
-# driver only programs it at suspend_noirq as a relative countdown — if
+# driver only programs it in its suspend callback as a relative countdown — if
 # suspend entry eats the window, the box sleeps forever with no wake source
 # (aml-1 EXP-D failure signature). Writing the countdown BEFORE the freeze
 # removes that window. Discriminates H1 (entry-latency) from H2 (BL30
@@ -33,7 +33,7 @@ if [ "$D" -gt 8 ] && [ "${FORCE:-0}" != 1 ]; then
     exit 1
 fi
 
-# make sure the vrtc driver has no software alarm -> its suspend_noirq write
+# make sure the vrtc driver has no software alarm -> its suspend-callback write
 # is skipped and our pre-written register value survives to BL30 untouched
 echo 0 > /sys/class/rtc/rtc0/wakealarm
 echo "wakealarm cleared: [$(cat /sys/class/rtc/rtc0/wakealarm)]"
