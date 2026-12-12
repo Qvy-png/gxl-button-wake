@@ -41,10 +41,25 @@ echo "WAKEALARM=[$(cat /sys/class/rtc/rtc0/wakealarm 2>/dev/null)]"
 K=/usr/lib/modules/$(uname -r)/kernel/drivers/rtc/rtc-meson-vrtc.ko
 [ -f "$K" ] && echo "VRTC_DISK_MD5=$(md5sum "$K" | cut -d" " -f1)" || echo "VRTC_DISK_MD5=none"
 # LIVE-vs-DISK skew: the initramfs bundles its own copy and loads IT at boot
-# (2026-12-12 lesson: disk patched + initramfs stock = stock live, silent brick)
-SL=$(cat /sys/module/rtc_meson_vrtc/srcversion 2>/dev/null)
-SD=$([ -f "$K" ] && modinfo -F srcversion "$K" 2>/dev/null)
-[ "$SL" = "$SD" ] && echo "VRTC_LIVE=matches-disk" || echo "VRTC_LIVE=SKEW live=$SL disk=$SD"
+# (2026-12-12 lesson: disk patched + initramfs stock = stock live, silent brick).
+# The old srcversion comparison was VACUOUS (neither stock nor patched ko
+# carries a srcversion in .modinfo — both empty => always "matches").
+# FUNCTIONAL probe instead: patch 0002 writes the HW countdown at ALARM-SET
+# time, so arming a far-future alarm and grepping the dev_dbg marker tells
+# patched-live from stock-live WITHOUT suspending (alarm cleared after;
+# harmless while awake — vrtc has no IRQ).
+D=/sys/kernel/debug/dynamic_debug/control
+if echo "file rtc-meson-vrtc.c +p" > "$D" 2>/dev/null; then
+    echo 0 > /sys/class/rtc/rtc0/wakealarm 2>/dev/null
+    rtcwake -m no -s 300 2>/dev/null
+    sleep 1
+    if dmesg | grep -q "alarm armed at set time"; then echo "VRTC_LIVE=patched"
+    else echo "VRTC_LIVE=stock"; fi
+    echo 0 > /sys/class/rtc/rtc0/wakealarm 2>/dev/null
+    echo "file rtc-meson-vrtc.c -p" > "$D" 2>/dev/null
+else
+    echo "VRTC_LIVE=unprobed"
+fi
 # phy-relink hook (post-resume network self-recovery)
 [ -f /usr/lib/systemd/system-sleep/10-phy-relink ] \
   && echo "PHY_RELINK=deployed" || echo "PHY_RELINK=MISSING"
@@ -67,7 +82,15 @@ v(){ k=$(echo "$OUT" | grep "^$1=" | head -1 | cut -d= -f2-)
      case "$k" in *MISSING*|*DANGEROUS*|none|no) echo "FAIL $1=$k"; FAIL=1;; *) echo " ok  $1=$k";; esac; }
 v BUTTON_IRQ; v GPIO_KEYS; v POWERKEY; v RTC0; v PHY_RELINK
 case "$OUT" in *"VRTC=not-loaded"*|*"RTC0=MISSING"*) echo "FAIL VRTC module not live"; FAIL=1;; esac
-case "$OUT" in *"VRTC_LIVE=SKEW"*) echo "FAIL live vrtc != disk (initramfs stock copy wins at boot) — rerun deploy-vrtc-patch.sh (regenerates initramfs) + reboot"; FAIL=1;; esac
+# skew gate: patched on disk but STOCK live = initramfs copy won the boot
+# (or no reboot happened after a staged deploy) — the trap that bricked .197/.136
+DISKMD5=$(echo "$OUT" | grep '^VRTC_DISK_MD5=' | cut -d= -f2)
+LIVEV=$(echo "$OUT" | grep '^VRTC_LIVE=' | cut -d= -f2)
+if [ "$DISKMD5" = "$KO_VRTC_MD5" ] && [ "$LIVEV" = "stock" ]; then
+    echo "FAIL live vrtc is STOCK while disk is patched (initramfs trap / no reboot) — rerun deploy-vrtc-patch.sh + reboot"; FAIL=1
+elif [ "$LIVEV" = "unprobed" ]; then
+    echo "WARN VRTC_LIVE unprobed (no dyndbg?) — accept-vrtc.sh will refuse without FORCE"
+fi
 # exact-token match: AllowSuspendThenHibernate=no must NOT trip this check
 case "$OUT" in *"AllowSuspend=no"*) echo "FAIL AllowSuspend=no still set somewhere"; FAIL=1;; esac
 case "$OUT" in *"BOOST_NODE=present(disabled)"*|*"BOOST_NODE=absent"*) : ;; *) echo "FAIL cpu-boost NOT disabled"; FAIL=1;; esac

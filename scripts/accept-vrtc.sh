@@ -32,10 +32,30 @@ if [ "$DISK" != "$PATCHED_MD5" ]; then
     exit 1
 fi
 # LIVE module check (initramfs bundles its own copy — disk md5 proves nothing
-# about what is running; cost two boards their uptime on 2026-12-12)
-LIVE=$($SSH 'SL=$(cat /sys/module/rtc_meson_vrtc/srcversion 2>/dev/null); SD=$(modinfo -F srcversion /usr/lib/modules/$(uname -r)/kernel/drivers/rtc/rtc-meson-vrtc.ko 2>/dev/null); [ "$SL" = "$SD" ] && echo MATCH || echo "SKEW live=$SL disk=$SD"')
-if [ "$LIVE" != "MATCH" ]; then
-    echo "REFUSED: live vrtc module != on-disk patched ko ($LIVE). The initramfs copy wins at boot — redeploy with deploy-vrtc-patch.sh (regenerates initramfs+uInitrd) and reboot."
+# about what is running; cost two boards their uptime on 2026-12-12).
+# NOTE 2026-12-12 21:4x: the srcversion comparison this gate used was VACUOUS —
+# neither the stock nor the patched ko carries a srcversion in .modinfo (both
+# empty => always MATCH, even with stock live). Replaced by a FUNCTIONAL probe:
+# patch 0002 writes the HW countdown at ALARM-SET time (stock writes only at
+# suspend), so arming a far-future alarm + grepping the dev_dbg marker proves
+# which variant is live WITHOUT suspending. Alarm is cleared right after; a
+# stray armed-but-cleared-later alarm is harmless while the box stays awake
+# (vrtc has no IRQ).
+LIVE=$($SSH 'D=/sys/kernel/debug/dynamic_debug/control
+if ! echo "file rtc-meson-vrtc.c +p" > "$D" 2>/dev/null; then echo NODYNDBG; exit 0; fi
+echo 0 > /sys/class/rtc/rtc0/wakealarm
+rtcwake -m no -s 300
+sleep 1
+if dmesg | grep -q "alarm armed at set time"; then echo MATCH; else echo STOCK-LIVE; fi
+echo 0 > /sys/class/rtc/rtc0/wakealarm
+echo "file rtc-meson-vrtc.c -p" > "$D" 2>/dev/null
+true')
+if [ "$LIVE" = "NODYNDBG" ]; then
+    echo "REFUSED: cannot enable dyndbg on $IP — functional live-vrtc probe impossible."
+    echo "Only proceed with FORCE=1 if you have independently confirmed the patched ko is LIVE (e.g. serial console dmesg of this boot)."
+    [ "${FORCE:-0}" = 1 ] || exit 1
+elif [ "$LIVE" != "MATCH" ]; then
+    echo "REFUSED: live vrtc module is STOCK ($LIVE) despite patched disk — the initramfs copy wins at boot or no reboot happened. Redeploy with deploy-vrtc-patch.sh (regenerates initramfs+uInitrd) and reboot."
     exit 1
 fi
 if [ "$IP" != "192.168.1.197" ] && [ "${FORCE:-0}" != 1 ]; then

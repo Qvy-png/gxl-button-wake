@@ -1,22 +1,33 @@
 #!/bin/sh
-# EXP-E: RTC alarm duration ladder + BL30 suspend-timeout hypothesis.
+# EXP-E: RTC alarm duration ladder.
 # (run as root ON the board; requires gxl-wake-test.ko loaded)
 #
-# Fleet data so far: 8s alarms fire (2/2); 15/25/240s FAILED to wake.
-# NEW LEAD (2026-12-12, vendor gx_pm.c): debug_reg 0xc81000a8 is a WRITABLE
-# `time_out` knob in the vendor tree (suspend_reason_show reads SCPI reason;
-# time_out_store does writel(val, debug_reg)). Hypothesis: BL30 aborts/clamps
-# the suspend after its time_out, so alarms beyond it never fire.
+# Fleet data so far: 8s alarms fired 2/2 with STOCK vrtc, then aml-1 FAILED an
+# 8s stock backstop (2026-12-12 15:06) => intermittency, not duration. Root
+# cause identified (docs/alarm-wake-flakiness-analysis.md): stock vrtc programs
+# the HW alarm only in its suspend callback as a RELATIVE countdown — suspend
+# entry latency can eat the window (H1) => sleeps with no wake source.
+# The old "debug_reg is a separate BL30 time_out knob" hypothesis is DEAD
+# (corrected 2026-12-12 16:4x): 0xc81000a8 IS the VRTC alarm register that
+# mainline writes at suspend. `settimeout` below therefore = pre-write the
+# alarm countdown (the ko form of EXP-F).
+#
+# PREREQUISITES for >8s rungs (2026-12-12 doctrine):
+#   1. patched vrtc (0001+0002) LIVE — accept-vrtc.sh PASS proves it;
+#   2. EXP-F production form PASS (exp-f-prod.sh) — proves the arm-time write
+#      survives to BL30 latch; until then long rungs re-test a known-broken path.
+# Run with `echo 'file rtc-meson-vrtc.c +p' > /sys/kernel/debug/dynamic_debug/control`
+# enabled (exp-f-prod does this) so alarm_secs per attempt is captured.
 #
 # Usage:
-#   exp-e.sh probe              # no suspend: dump debug/exit regs + alarm state
-#   exp-e.sh <duration_s>       # one rung: arm RTC +$d, suspend, forensics
-#   exp-e.sh settimeout <val>   # write debug_reg (hex/dec), print readback
+#   exp-e.sh probe              # no suspend: dump alarm/exit regs + alarm state
+#   exp-e.sh <duration_s>       # one rung: arm RTC +d, suspend, forensics
+#   exp-e.sh settimeout <val>   # pre-write alarm countdown via ko `debug` attr
 #
-# SAFETY: durations >8s have a REAL chance of a lost wake -> board stays dark
-# until PHYSICAL power cycle (no board-side net: wdt dies in suspend, proven).
-# This script REFUSES >8 unless FORCE=1 is set, and must only be run while the
-# user is present to power-cycle (piggyback on the EXP-A press-window session).
+# SAFETY: a lost wake = board dark until PHYSICAL power cycle (no board-side
+# net: wdt dies in suspend, proven). This script REFUSES >8 unless FORCE=1 is
+# set, and must only be run while the user is present to power-cycle
+# (piggyback on the EXP-A press-window session).
 set -e
 
 MODE=$1

@@ -15,8 +15,8 @@
 #
 # GATES (host side, before anything is armed):
 #   - ssh reachable, on-disk vrtc ko md5 == patched build
-#   - LIVE srcversion == disk (initramfs trap: uInitrd bundles its own copy;
-#     a stock-live module turns this test into the exact brick it measures)
+#   - FUNCTIONAL live-patched probe (0002 arm-time marker via dyndbg; the old
+#     srcversion gate was vacuous-blocking — no fleet ko carries srcversion)
 #   - D > 8 requires FORCE=1 (user-present doctrine until this test passes)
 # The on-board body additionally proves the arm-time write actually ran
 # (dynamic-debug marker) before attempting the freeze.
@@ -34,9 +34,27 @@ if [ "$DISK" != "$PATCHED_MD5" ]; then
     echo "REFUSED: on-disk vrtc ko is $DISK, not the patched build — run deploy-vrtc-patch.sh first"
     exit 1
 fi
-LIVE=$($SSH 'SL=$(cat /sys/module/rtc_meson_vrtc/srcversion 2>/dev/null); SD=$(modinfo -F srcversion /usr/lib/modules/$(uname -r)/kernel/drivers/rtc/rtc-meson-vrtc.ko 2>/dev/null); [ -n "$SL" ] && [ "$SL" = "$SD" ] && echo MATCH || echo "SKEW live=$SL disk=$SD"')
-if [ "$LIVE" != "MATCH" ]; then
-    echo "REFUSED: live vrtc module != on-disk patched ko ($LIVE). The initramfs copy wins at boot — redeploy with deploy-vrtc-patch.sh and reboot."
+LIVE=$($SSH 'D=/sys/kernel/debug/dynamic_debug/control
+if ! echo "file rtc-meson-vrtc.c +p" > "$D" 2>/dev/null; then echo NODYNDBG; exit 0; fi
+echo 0 > /sys/class/rtc/rtc0/wakealarm
+rtcwake -m no -s 300
+sleep 1
+if dmesg | grep -q "alarm armed at set time"; then echo MATCH; else echo STOCK-LIVE; fi
+echo 0 > /sys/class/rtc/rtc0/wakealarm
+echo "file rtc-meson-vrtc.c -p" > "$D" 2>/dev/null
+true')
+# NOTE 2026-12-12 21:4x: this gate used srcversion — VACUOUS-BLOCKING: neither
+# stock nor patched ko carries a srcversion in .modinfo, so the old
+# `[ -n "$SL" ]` form refused EVERY run (and the empty==empty form in
+# accept-vrtc.sh would have passed stock-live). Functional probe instead:
+# 0002 writes the HW countdown at arm time, visible as a dev_dbg marker
+# without suspending.
+if [ "$LIVE" = "NODYNDBG" ]; then
+    echo "REFUSED: cannot enable dyndbg on $IP — functional live-vrtc probe impossible."
+    echo "Only proceed with FORCE=1 if the patched ko LIVE is independently confirmed (serial dmesg of this boot)."
+    [ "${FORCE:-0}" = 1 ] || exit 1
+elif [ "$LIVE" != "MATCH" ]; then
+    echo "REFUSED: live vrtc module is STOCK ($LIVE) despite patched disk — the initramfs copy wins at boot or no reboot happened. Redeploy with deploy-vrtc-patch.sh and reboot."
     exit 1
 fi
 if [ "$D" -gt 8 ] && [ "${FORCE:-0}" != 1 ]; then
@@ -63,7 +81,7 @@ if [ -w /sys/kernel/debug/dynamic_debug/control ]; then
     DYNDBG=1
 else
     DYNDBG=0
-    echo "WARN: dynamic_debug unavailable — arm-time marker check degraded (host srcversion gate still proves patched-live)"
+    echo "WARN: dynamic_debug unavailable — arm-time marker check degraded (host functional probe already proved patched-live; proceed)"
 fi
 
 MARK_BEFORE=$(dmesg | grep -c "alarm armed at set time" || true)

@@ -4,24 +4,33 @@ All board-dependent queue items are blocked on user power cycles (aml-2/3/4 dark
 2026-12-12 15:1x tick). This runbook makes the first live board a one-shot execution.
 
 ## 0. Board-up checklist (before ANY suspend test)
-1. `ssh root@<ip>` alive; `uname -r` = `7.2.15-edge-meson64` (ko vermagic match).
-2. Confirm button DTB booted (aml-2): `ls /sys/firmware/devicetree/base/gpio-keys`
-   and `grep -E "gpio-keys|power" /proc/interrupts` → expect the meson-gpio-irqchip
-   line armed. If gpio-keys is missing → wrong DTB booted (extlinux stale-label trap),
-   fix before testing.
-3. `HandlePowerKey=ignore` drop-in present (exp-ab.sh writes it, but verify before
-   any manual gpioset injection).
-4. `systemd-analyze sleep` gate: `/etc/systemd/sleep.conf.d/` must allow suspend.
-5. aml-4 ONLY: non-suspend work unless a ≤8s alarm backstop is explicitly accepted
+1. `scripts/first-boot.sh <ip>` battery ALL-GREEN (boot markers, gpio-keys bound,
+   HandlePowerKey=ignore, rtc0 live, phy-relink hook, AllowSuspend, cpu-boost derate).
+   `uname -r` must be `7.2.15-edge-meson64` (ko vermagic match).
+2. PATCHED vrtc LIVE + ACCEPTED before any suspend: `deploy-vrtc-patch.sh <ip>`
+   (regenerates initramfs, INITRAMFS-VERIFIED) → reboot → `accept-vrtc.sh <ip>` PASS.
+   Why: the ≤8s backstop is NOT trustworthy with stock vrtc live — aml-1 bricked
+   on exactly that (H1: stock writes the HW countdown only at suspend; entry
+   latency eats the window). Disk md5 alone proves nothing (initramfs trap);
+   accept-vrtc/first-boot now use a FUNCTIONAL live probe (0002 arm-time marker).
+3. `systemd-analyze sleep` gate: `/etc/systemd/sleep.conf.d/` must allow suspend.
+4. aml-4 ONLY: non-suspend work unless a ≤8s alarm backstop is explicitly accepted
    (wdt proven dead across suspend; it is still dark from the failed 240s alarm).
 
 ## 1. Coordinate the press window (HARD CONSTRAINT)
-The RTC backstop must be ≤8 s (only proven-fire duration; 15/25/240 s all FAILED),
-so the user's jumper press on GPIOAO_7→GND must land within ~5 s of suspend entry.
-Message the user FIRST: "power cycle aml-2, then be ready to short GPIOAO_7→GND
-within 5 s of my 'suspending now' ping; the 8 s alarm returns the box either way."
-A lost wake costs only the 8 s alarm return — never leave the window unbackstopped.
+With the patched vrtc live (step 0.2), the ≤8 s RTC backstop is trustworthy:
+0002 programs the HW countdown at arm time and 0001 REFUSES the suspend if the
+window was still eaten. The user's jumper press on GPIOAO_7→GND should land
+within ~5 s of suspend entry. Message the user FIRST: "power cycle aml-2, then
+be ready to short GPIOAO_7→GND within 5 s of my 'suspending now' ping; the 8 s
+alarm returns the box either way." A lost wake costs only the 8 s alarm return
+— never leave the window unbackstopped, and never run this section with stock
+vrtc live (exp-ab.sh now refuses unless the functional probe says PATCHED,
+or FORCE=1 with explicit user acceptance of a power cycle).
 Physical how-to for the user (pinout, gesture, safety): `docs/button-test-guide.md`.
+RECOMMENDED ORDER once a board is up: first-boot → deploy+reboot → accept-vrtc →
+`FORCE=1 scripts/exp-f-prod.sh <ip> 60` (validates long-alarm backstop in
+production form) → THEN EXP-A/B press rounds → EXP-E ladder.
 
 ## 2. EXP-A (naked suspend, no SMC) — does BL30 watch AO GPIO unconditionally?
 `scripts/deploy-test-ko.sh <ip>` then on-board: `sh /root/exp-ab.sh 0 8`

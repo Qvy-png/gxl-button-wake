@@ -531,6 +531,43 @@ NEXT-BOOT CHECKLIST for aml-2:
    **FORCE=1 exp-f-prod.sh <ip> 60 (user-present)** → EXP-E ladder; EXP-A/B press
    rounds per docs/exp-runbook.md + docs/button-test-guide.md.
 
+## TICK 2026-12-12 21:4x (all 4 boards dark — ping sweep + aml-3 UART ttyUSB0 re-probed
+   SILENT via break+`id` echo test, no power cycle): board-independent — EXP SCRIPT
+   AUDIT vs corrected alarm model; FOUND+FIXED A VACUOUS LIVE-GATE CLASS.
+   - KEY FINDING: neither the stock nor the patched rtc-meson-vrtc ko carries a
+     `srcversion` in .modinfo (objdump -s -j .modinfo on both builds: absent;
+     worktree in-tree build same). The live-vs-disk gates built at 20:5x/21:2x
+     were therefore BROKEN IN BOTH DIRECTIONS: accept-vrtc.sh/first-boot.sh
+     compared empty==empty => always "MATCH" (would have passed stock-live —
+     the exact initramfs trap they were meant to catch); exp-f-prod.sh had
+     `[ -n "$SL" ]` => refused EVERY run (latent false-block, never exercised).
+   - REPLACEMENT: FUNCTIONAL live-patched probe (safe, no suspend): enable dyndbg
+     for rtc-meson-vrtc.c, `rtcwake -m no -s 300`, grep dmesg for the 0002
+     "alarm armed at set time" marker (arm-time HW write = patched fingerprint;
+     stock never prints it), clear alarm (harmless while awake — vrtc has no
+     IRQ). CONFIG_DYNAMIC_DEBUG=y verified in the reseeded fleet config.
+     Applied to accept-vrtc.sh (gate + NODYNDBG needs FORCE), first-boot.sh
+     (VRTC_LIVE=patched|stock|unprobed; FAIL only when disk-patched+stock-live,
+     so --deploy still works on stock boards), exp-f-prod.sh (host gate +
+     stale comment fixes).
+   - exp-ab.sh: added the same functional TRUST GATE before arming the ≤8s
+     backstop — doctrine now enforced in-code: ≤8s is NOT trustworthy with
+     stock live (aml-1's 8s brick was stock-H1); stock-live => REFUSE unless
+     FORCE=1. Header SAFETY text corrected.
+   - exp-e.sh: stale header rewritten (time_out hypothesis DEAD since 16:4x —
+     settimeout = alarm-reg pre-write = EXP-F ko form); prerequisites stated:
+     ladder >8s requires accept-vrtc PASS + exp-f-prod PASS first.
+   - exp-f.sh: marked SUPERSEDED by exp-f-prod.sh (kept as no-patched-ko
+     fallback). docs/exp-runbook.md §0/§1 rewritten to corrected doctrine
+     (chain: first-boot → deploy-vrtc-patch+reboot → accept-vrtc → FORCE=1
+     exp-f-prod 60 → EXP-A/B press rounds → EXP-E ladder).
+   - All 6 touched scripts sh/bash -n clean. Kit md5 ledger unchanged
+     (gxl-wake-test b56b4cb2, rtc-meson-vrtc-patched 985e62b9, gxl-ao-wake 52dcef9c).
+   NEXT when a board returns: chain per runbook — `scripts/first-boot.sh <ip>
+   --deploy` → deploy-vrtc-patch.sh → reboot → accept-vrtc.sh .197 (serial,
+   now with the FUNCTIONAL gate) → FORCE=1 exp-f-prod.sh <ip> 60 → EXP-E;
+   EXP-A/B press rounds per docs/exp-runbook.md + docs/button-test-guide.md.
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?

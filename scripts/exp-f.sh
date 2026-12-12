@@ -1,7 +1,12 @@
 #!/bin/sh
-# EXP-F: pre-write the VRTC alarm countdown via the test ko's `debug` attr,
-# bypassing the rtcwake/vrtc-driver write-at-suspend path entirely.
+# EXP-F (ko pre-write form): pre-write the VRTC alarm countdown via the test
+# ko's `debug` attr, bypassing the rtcwake/vrtc-driver write-at-suspend path.
 # (run as root ON the board; requires gxl-wake-test.ko loaded)
+#
+# SUPERSEDED for normal use by scripts/exp-f-prod.sh (production form: plain
+# rtcwake with the 0002-patched vrtc live — same semantics, host-orchestrated,
+# gated). Keep this variant only as a fallback when the patched vrtc is NOT
+# live but a pre-write test is still wanted (user-present only).
 #
 # WHY: 0xc81000a8 is BOTH the vendor "time_out" knob AND the mainline VRTC
 # alarm register (see docs/alarm-wake-flakiness-analysis.md). The mainline

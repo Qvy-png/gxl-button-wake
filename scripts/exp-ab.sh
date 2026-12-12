@@ -11,6 +11,12 @@
 # longer alarms have never been proven to fire (15/25/240s all failed).
 # If wait_s > 8 this script refuses: a lost wake then costs a user
 # power-cycle.
+# CRITICAL (2026-12-12 21:4x): even <=8s is NOT trustworthy with the STOCK
+# vrtc driver live — aml-1 bricked on an 8s stock backstop (H1: stock writes
+# the HW countdown only at suspend; entry latency can eat the window). The
+# backstop is only a net when the PATCHED ko (0001 refusal + 0002 arm-time
+# write) is LIVE — verified functionally below, not by disk md5 (initramfs
+# trap: disk patched + stock live is the exact brick configuration).
 set -e
 
 ARM=$1
@@ -38,6 +44,27 @@ lsmod | grep -q gxl_wake_test || insmod "$KO"
 # vrtc is a MODULE on the fleet kernel (CONFIG_RTC_DRV_MESON_VRTC=m): if it
 # isn't loaded, suspend has NO alarm write path at all -> guaranteed brick.
 [ -e /sys/class/rtc/rtc0/wakealarm ] || { echo "FATAL: no /sys/class/rtc/rtc0/wakealarm — meson-vrtc module not loaded"; exit 1; }
+
+# TRUST GATE (2026-12-12 21:4x): functional proof the PATCHED vrtc is live
+# before relying on the backstop. 0002 writes the HW countdown at alarm-SET
+# time (stock: only at suspend), so a far-future arm + marker grep identifies
+# the live variant without suspending. Alarm cleared immediately after
+# (harmless while awake — vrtc has no IRQ to fire it).
+echo "file rtc-meson-vrtc.c +p" > /sys/kernel/debug/dynamic_debug/control 2>/dev/null || true
+rtcwake -m no -s 300
+sleep 1
+if dmesg | grep -q "alarm armed at set time"; then
+    echo "VRTC live = PATCHED — backstop trustworthy"
+else
+    echo "FATAL: live vrtc looks STOCK — the <=8s backstop is NOT trustworthy"
+    echo "       (this is exactly how aml-1 bricked on 8s, H1 entry-latency)."
+    echo "       Run deploy-vrtc-patch.sh + reboot first. FORCE=1 overrides at"
+    echo "       the cost of a possible user power-cycle."
+    echo 0 > /sys/class/rtc/rtc0/wakealarm
+    [ "${FORCE:-0}" = 1 ] || exit 1
+fi
+echo 0 > /sys/class/rtc/rtc0/wakealarm
+echo "file rtc-meson-vrtc.c -p" > /sys/kernel/debug/dynamic_debug/control 2>/dev/null || true
 
 echo "exit_reg before: $(cat /sys/kernel/gxl_wake/exit)"
 [ "$ARM" = 6 ] && echo 6 > /sys/kernel/gxl_wake/arm
