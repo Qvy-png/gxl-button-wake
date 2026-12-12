@@ -510,6 +510,27 @@ NEXT-BOOT CHECKLIST for aml-2:
      brick, .178 warm-cycle dark, .197 acceptance brick). On .197 (serial) the chain
      resumes: deploy-vrtc-patch.sh (fixed) → reboot → battery → accept-vrtc.sh → EXP-F → EXP-E.
 
+## TICK 2026-12-12 21:2x (all 4 boards dark — ping sweep + aml-3 UART ttyUSB0 re-probed
+   SILENT, no power cycle): board-independent — EXP-F PRODUCTION-FORM SCRIPT (the kit
+   gap named by the 18:5x/20:0x ticks: chain says "EXP-F 60s production form" but only
+   the ko pre-write form existed).
+   - NEW `scripts/exp-f-prod.sh <ip> <seconds>` — host-side orchestrator (accept-vrtc.sh
+     style): gates on-disk md5 (985e62b9) + LIVE srcversion==disk (initramfs trap) +
+     >8s needs FORCE=1; on-board body runs under setsid+nohup (survives the ssh drop
+     across the freeze), enables `file rtc-meson-vrtc.c +p` dyndbg, ABORTS before the
+     freeze if the 0002 "alarm armed at set time" marker is absent (proves the arm-time
+     write actually ran), then plain `rtcwake -m no -s D && systemctl suspend`.
+     Verdict from KERNEL PM stamps (dmesg suspend entry→exit delta vs D — userspace
+     wall includes entry latency): ON-TIME ⇒ H1 confirmed + 0001+0002 VALIDATED (long
+     backstops become trustworthy → re-gates EXP-A/B unattended-class runs); REFUSED ⇒
+     entry latency > D (net works, retry bigger D); DARK ⇒ H2/H3 reopen, power cycle.
+     Host polls D+240s and prints the full board log on return.
+   - Wrapper + embedded body both syntax-checked (bash -n / sh -n).
+   NEXT when a board returns: `scripts/first-boot.sh <ip> --deploy` →
+   deploy-vrtc-patch.sh (fixed) → reboot → accept-vrtc.sh on .197 (serial) →
+   **FORCE=1 exp-f-prod.sh <ip> 60 (user-present)** → EXP-E ladder; EXP-A/B press
+   rounds per docs/exp-runbook.md + docs/button-test-guide.md.
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?
@@ -535,6 +556,9 @@ NEXT-BOOT CHECKLIST for aml-2:
    UPDATE 18:5x: vendor RE (docs/vendor-vrtc-alarm-re.md) shows the arm-time write
    is the field-proven vendor flow → H2 disfavored; patched ko now carries 0001+0002
    so EXP-F can run in production form (plain rtcwake, no ko pre-write).
+   UPDATE 21:2x: production form SCRIPTED — `scripts/exp-f-prod.sh <ip> <s>`
+   (gated, setsid-detached, kernel-PM-stamp verdict). Run it instead of the ko
+   pre-write form now that the patched vrtc ko carries 0002.
 
 ## Phase 1 (superseded notes)
 - RE MATERIALS located 2026-12-12: mainline driver pattern = drivers/irqchip/irq-meson-gpio.c
