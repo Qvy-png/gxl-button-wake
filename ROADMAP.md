@@ -41,11 +41,26 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 
 ## CURRENT BLOCKER: ALL bench boards dark awaiting user power-cycle (2026-12-12 13:5x)
 aml-2 (.136) dark since KEY_POWER poweroff; aml-4 (.178) dark since wdt check (see Board roles);
-aml-3 (.197) dark since failed 25s alarm. aml-1 (.104) = production, read-only.
+aml-3 (.197) dark since failed 25s alarm — UART CONFIRMED SILENT 2026-12-12 ~15:00 tick
+(Enter + `id` produce zero echo → truly asleep/off, not a PHY stall; power cycle is the only path).
+aml-1 (.104) = production, read-only.
 => Board-dependent gates (evtest capture, Phase 1 wake test) are BLOCKED on user power cycles.
 => Board-INDEPENDENT work DONE 2026-12-12 14:3x: Phase 1 AO wake RE COMPLETE
    (docs/phase1-ao-wake-re.md) — wake is a BL30 firmware feature, NOT an AO-intc irqchip DT
    node. Experiment queue EXP-A..E ready for first live board.
+=> TOOLING READY 2026-12-12 15:1x (no-board tick): EXP-B/C/D test ko written + built —
+   `src/gxl-wake-test/gxl-wake-test.c` (inert at load; sysfs /sys/kernel/gxl_wake/:
+   `arm` = SMC 0x82000042 issued immediately AND re-issued at PM_SUSPEND_PREPARE (one-shot,
+   covers both BL30 latch interpretations), `disarm`, `exit`/`debug` = exit_reg/VRTC readback,
+   `ao_peek`/`ao_poke`/`ao_arm` = EXP-C primitives for the inferred 0xc81009880 block
+   (WARNING: first peek may SError-hang if region is secure-trapped — bench only);
+   pm notifier auto-prints resume method on every PM_POST_SUSPEND = EXP-D for free).
+   Built vs rouge 7.2 worktree: vermagic 7.2.15-edge-meson64 ✓, all 17 undefined syms
+   exported (compiled -fno-stack-protector to dodge the stale-symvers __stack_chk_guard trap).
+   `scripts/build-ko.sh` (rebuild), `scripts/deploy-test-ko.sh <ip>` (scp+insmod+rmmod verify),
+   `scripts/exp-ab.sh arm0|arm6 [wait<=8]` (full EXP-A/B run incl. HandlePowerKey=ignore,
+   ≤8s RTC backstop guard, post-resume forensics to /root/exp-ab.log).
+   Artifact: /home/qvy/.hermes/cache/scratch/gxl-wake-test.ko md5 950eb6966bde4780a9c728bd6ba70719.
 
 ## Phase 0 SOLVED (2026-12-12 13:2x)
 Root cause of the gpio-keys EINVAL was NOT the GIC/SPI-64 collision theory:

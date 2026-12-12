@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * gxl-wake-test — EXP-B/C/D probe module for GXLX2 button-wake work.
+ *
+ * Zero auto-behaviour: nothing is armed or poked at init. Every action is an
+ * explicit sysfs write, so loading the module on a live bench is inert.
+ *
+ * Background (docs/phase1-ao-wake-re.md):
+ * - Deep-suspend wake on GX is a BL30 (AO ARC MCU) firmware feature.
+ *   The kernel arms a wake reason via SMC 0x82000042(reason) before suspend
+ *   (vendor gx_pm.c suspend_reason_store). POWER_KEY_WAKEUP = 6.
+ * - After ANY wake, BL30 records the resume method in the upper nibble of
+ *   exit_reg (0xc810023c). debug_reg (0xc81000a8) = VRTC suspend timer.
+ * - Whether the AO-side gpio-intc block exists at 0xc81009880 (CBUS mirror
+ *   inference) is what EXP-C settles: peek/poke primitives below.
+ *
+ * Register layout of the gpio-irq block (from mainline irq-meson-gpio.c,
+ * meson8/gxl params): EDGE_POL 0x00 (edge bit = BIT(ch), active-low bit =
+ * BIT(16+ch); both set = falling edge), PIN_03_SEL 0x04 / PIN_47_SEL 0x08
+ * (8-bit mux per channel; GPIOAO_7 = input 7), FILTER_SEL 0x0c.
+ *
+ * RISK NOTE: ao_peek/ao_poke touch 0xc81009880 which has never been read on
+ * this silicon. If the region is secure-trapped the read raises SError and
+ * hard-hangs the board (power cycle required). Only use on a bench board.
+ */
+
+#include <linux/arm-smccc.h>
+#include <linux/io.h>
+#include <linux/kernel.h>
+#include <linux/kobject.h>
+#include <linux/module.h>
+#include <linux/notifier.h>
+#include <linux/pm.h>
+#include <linux/sysfs.h>
+#include <linux/suspend.h>
+
+#define AML_SMC_SUSPEND_REASON	0x82000042
+
+#define AO_CTRL_PHYS		0xc8100000
+#define AO_CTRL_SIZE		0x400	/* covers debug_reg 0xa8 + exit_reg 0x23c */
+#define AO_DEBUG_OFF		0x0a8
+#define AO_EXIT_OFF		0x23c
+
+#define AO_INTC_PHYS		0xc81009880	/* INFERRED — EXP-C */
+#define AO_INTC_SIZE		0x40
+
+/* vendor amlogic/pm.h resume-reason enum (subset we care about) */
+static const char *reason_name(u32 r)
+{
+	switch (r) {
+	case 2:  return "REMOTE";
+	case 3:  return "RTC";
+	case 6:  return "POWER_KEY";
+	case 8:  return "CEC";
+	case 10: return "ETH_PHY";
+	default: return "other";
+	}
+}
+
+static void __iomem *ao_ctrl;
+static void __iomem *ao_intc;
+static struct kobject *kobj;
+
+static u32 exit_reg_raw(void)
+{
+	return readl(ao_ctrl + AO_EXIT_OFF);
+}
+
+/* ---- EXP-B: wake-reason arming SMC ---- */
+
+/*
+ * Field evidence shows BL30 processing the wake reason at suspend entry
+ * ("process command 00000006" printed before "bl30 enter suspend!"), so an
+ * early standalone SMC may not latch. `arm` therefore does BOTH: issue the
+ * SMC immediately AND store the reason so the PM notifier re-issues it at
+ * PM_SUSPEND_PREPARE. `disarm` clears the stored reason.
+ */
+static DEFINE_MUTEX(arm_lock);
+static unsigned long armed_reason;
+
+static void issue_arm(unsigned long reason)
+{
+	struct arm_smccc_res res;
+
+	arm_smccc_smc(AML_SMC_SUSPEND_REASON, reason, 0, 0, 0, 0, 0, 0, &res);
+	pr_info("smc %x(%lu=%s) -> a0=%ld a1=%ld (0=accepted)\n",
+		AML_SMC_SUSPEND_REASON, reason, reason_name(reason),
+		res.a0, res.a1);
+}
+
+static ssize_t arm_store(struct kobject *k, struct kobj_attribute *a,
+			 const char *buf, size_t len)
+{
+	unsigned long reason;
+
+	if (kstrtoul(buf, 0, &reason))
+		return -EINVAL;
+
+	mutex_lock(&arm_lock);
+	armed_reason = reason;
+	mutex_unlock(&arm_lock);
+	issue_arm(reason);
+	return len;
+}
+static struct kobj_attribute arm_attr = __ATTR_WO(arm);
+
+static ssize_t disarm_store(struct kobject *k, struct kobj_attribute *a,
+			    const char *buf, size_t len)
+{
+	mutex_lock(&arm_lock);
+	armed_reason = 0;
+	mutex_unlock(&arm_lock);
+	pr_info("disarmed\n");
+	return len;
+}
+static struct kobj_attribute disarm_attr = __ATTR_WO(disarm);
+
+/* ---- EXP-D: resume forensics ---- */
+
+static ssize_t exit_show(struct kobject *k, struct kobj_attribute *a, char *buf)
+{
+	u32 raw = exit_reg_raw();
+
+	return sysfs_emit(buf, "0x%08x resume_method=%u (%s)\n",
+			  raw, raw >> 28, reason_name(raw >> 28));
+}
+static struct kobj_attribute exit_attr = __ATTR_RO(exit);
+
+static ssize_t debug_show(struct kobject *k, struct kobj_attribute *a, char *buf)
+{
+	return sysfs_emit(buf, "0x%08x\n", readl(ao_ctrl + AO_DEBUG_OFF));
+}
+static struct kobj_attribute debug_attr = __ATTR_RO(debug);
+
+/* ---- EXP-C: raw AO-intc peek/poke (dmesg output) ---- */
+
+static ssize_t ao_peek_store(struct kobject *k, struct kobj_attribute *a,
+			     const char *buf, size_t len)
+{
+	unsigned long off;
+
+	if (kstrtoul(buf, 0, &off) || off >= AO_INTC_SIZE)
+		return -EINVAL;
+	pr_info("ao_intc[0x%02lx] = 0x%08x\n", off,
+		readl(ao_intc + off));
+	return len;
+}
+static struct kobj_attribute ao_peek_attr = __ATTR_WO(ao_peek);
+
+static ssize_t ao_poke_store(struct kobject *k, struct kobj_attribute *a,
+			     const char *buf, size_t len)
+{
+	unsigned long off, val;
+	const char *p = buf;
+
+	if (kstrtoul(p, 0, &off))
+		return -EINVAL;
+	p = strchr(p, ' ');
+	if (!p || kstrtoul(p + 1, 0, &val) || off >= AO_INTC_SIZE)
+		return -EINVAL;
+	writel(val, ao_intc + off);
+	pr_info("ao_intc[0x%02lx] <= 0x%08lx readback 0x%08x\n", off, val,
+		readl(ao_intc + off));
+	return len;
+}
+static struct kobj_attribute ao_poke_attr = __ATTR_WO(ao_poke);
+
+/*
+ * EXP-C convenience: arm AO channel 0 for GPIOAO_7 falling edge using the
+ * meson8 register semantics (PIN_03_SEL ch0 byte = 7, EDGE_POL bit0|bit16).
+ * Only meaningful if the peek/poke write-readback already proved the block.
+ */
+static ssize_t ao_arm_store(struct kobject *k, struct kobj_attribute *a,
+			    const char *buf, size_t len)
+{
+	u32 v;
+
+	writel(0x00000007, ao_intc + 0x04);	/* PIN_03_SEL: ch0 <- input 7 */
+	v = readl(ao_intc + 0x00);
+	writel(v | BIT(0) | BIT(16), ao_intc + 0x00); /* ch0 edge+low = falling */
+	pr_info("ao_arm: EDGE_POL 0x%08x PIN_03_SEL 0x%08x\n",
+		readl(ao_intc + 0x00), readl(ao_intc + 0x04));
+	return len;
+}
+static struct kobj_attribute ao_arm_attr = __ATTR_WO(ao_arm);
+
+/* ---- automatic forensics on every resume ---- */
+
+static int wake_test_pm_notify(struct notifier_block *nb,
+			       unsigned long event, void *unused)
+{
+	switch (event) {
+	case PM_SUSPEND_PREPARE:
+		/* re-issue at the last moment before CPUs go down */
+		mutex_lock(&arm_lock);
+		if (armed_reason)
+			issue_arm(armed_reason);
+		mutex_unlock(&arm_lock);
+		break;
+	case PM_POST_SUSPEND:
+		pr_info("resumed: exit_reg=0x%08x method=%u (%s)\n",
+			exit_reg_raw(), exit_reg_raw() >> 28,
+			reason_name(exit_reg_raw() >> 28));
+		mutex_lock(&arm_lock);
+		armed_reason = 0;	/* one-shot: valid for one suspend */
+		mutex_unlock(&arm_lock);
+		break;
+	}
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block wake_test_pm_nb = {
+	.notifier_call = wake_test_pm_notify,
+};
+
+static struct attribute *wake_test_attrs[] = {
+	&arm_attr.attr,
+	&disarm_attr.attr,
+	&exit_attr.attr,
+	&debug_attr.attr,
+	&ao_peek_attr.attr,
+	&ao_poke_attr.attr,
+	&ao_arm_attr.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(wake_test);
+
+static int __init wake_test_init(void)
+{
+	int ret;
+
+	ao_ctrl = ioremap(AO_CTRL_PHYS, AO_CTRL_SIZE);
+	if (!ao_ctrl)
+		return -ENOMEM;
+
+	ao_intc = ioremap(AO_INTC_PHYS, AO_INTC_SIZE);
+	if (!ao_intc) {
+		iounmap(ao_ctrl);
+		return -ENOMEM;
+	}
+
+	kobj = kobject_create_and_add("gxl_wake", kernel_kobj);
+	if (!kobj) {
+		iounmap(ao_intc);
+		iounmap(ao_ctrl);
+		return -ENOMEM;
+	}
+
+	ret = sysfs_create_groups(kobj, wake_test_groups);
+	if (ret) {
+		kobject_put(kobj);
+		iounmap(ao_intc);
+		iounmap(ao_ctrl);
+		return ret;
+	}
+
+	register_pm_notifier(&wake_test_pm_nb);
+	pr_info("loaded (inert; exit_reg=0x%08x method=%u)\n",
+		exit_reg_raw(), exit_reg_raw() >> 28);
+	return 0;
+}
+
+static void __exit wake_test_exit(void)
+{
+	unregister_pm_notifier(&wake_test_pm_nb);
+	sysfs_remove_groups(kobj, wake_test_groups);
+	kobject_put(kobj);
+	iounmap(ao_intc);
+	iounmap(ao_ctrl);
+}
+
+module_init(wake_test_init);
+module_exit(wake_test_exit);
+MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION("GXLX2 BL30 wake-path probe (EXP-B/C/D)");
