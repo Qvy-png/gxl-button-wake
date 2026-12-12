@@ -568,6 +568,29 @@ NEXT-BOOT CHECKLIST for aml-2:
    now with the FUNCTIONAL gate) → FORCE=1 exp-f-prod.sh <ip> 60 → EXP-E;
    EXP-A/B press rounds per docs/exp-runbook.md + docs/button-test-guide.md.
 
+## TICK 2026-12-12 22:0x (all 4 boards dark — ping sweep + aml-3 UART ttyUSB0 re-probed
+   SILENT via break+`id` echo test, no power cycle): board-independent — FUNCTIONAL-GATE
+   CHAIN FULLY VERIFIED (the 21:5x replacement probe validated against every layer):
+   - Marker string identical at all layers: patch 0002 `dev_dbg "alarm armed at set
+     time: %lds"` == artifacts/rtc-meson-vrtc-patched.ko strings == the grep pattern in
+     all 4 scripts (accept-vrtc/exp-ab/exp-f-prod/first-boot); 0001 "already passed"
+     marker present too.
+   - Every script that greps the marker enables dyndbg FIRST (verified line-by-line) and
+     clears wakealarm after — no vacuous-gate residue.
+   - CRITICAL PREMISE PROVEN: CONFIG_DYNAMIC_DEBUG=y in the ACTUAL fleet kernel debs
+     (extracted /boot/config-7.2.15-edge-meson64 from BOTH candidate linux-image debs
+     P180f and Pf800 — host has no dpkg-deb; `ar x` + tar --wildcards works, data.tar is
+     uncompressed). The 21:5x verification only covered the worktree config.
+   - Marker placement verified in patch source: inside meson_vrtc_set_alarm, printed only
+     when secs>0 → `rtcwake -m no -s 300` triggers it WITHOUT suspending (probe is safe
+     on a live board); else-branch also HW-disarms on alarm clear (stale-countdown fix).
+   => The board-return chain (first-boot --deploy → deploy-vrtc-patch → reboot →
+   accept-vrtc → FORCE=1 exp-f-prod 60 → EXP-E) has no remaining unverified assumption.
+   NEXT when a board returns: chain per runbook — `scripts/first-boot.sh <ip>
+   --deploy` → deploy-vrtc-patch.sh → reboot → accept-vrtc.sh .197 (serial,
+   now with the FUNCTIONAL gate) → FORCE=1 exp-f-prod.sh <ip> 60 → EXP-E;
+   EXP-A/B press rounds per docs/exp-runbook.md + docs/button-test-guide.md.
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?
