@@ -757,6 +757,33 @@ NEXT-BOOT CHECKLIST for aml-2:
    FORCE=1 exp-g.sh .197 --prewrite 32768 (Stage 2); .136 power cycle → EXP-A/B
    press rounds with user at bench.
 
+## TICK 2026-12-13 00:1x→00:2x (.104/.178 UP, .136/.197 dark — no power cycle yet):
+   FORENSICS PIPELINE HARDENED (the gap that ate the wdt-check evidence).
+   - AUDIT: the OPEN CONTRADICTION (23:2x tick: if alarms fire in ms, why did .178-240s
+     and .197-60s stay DARK?) had a second unexamined branch: .178 is WiFi-ONLY and the
+     phy-relink hook covers only end0 — a board that woke-in-ms and resumed could have
+     been ALIVE BUT DEAF, not bricked. Settling it needs that boot's logs — and they
+     were GONE: .178 journald was volatile (no /var/log/journal), pstore empty, rsyslog
+     kern.log only covers post-21:00 boots. Same check on .104: kern.log has no rotation
+     archive → the 15:06 EXP-D-attempt-1 boot log is lost too. Historical contradiction
+     evidence: UNRECOVERABLE — EXP-G on .197 (serial) remains the ONLY discriminator.
+   - FIX (live on both UP benches): persistent journald enabled on .178 + .104
+     (/etc/systemd/journald.conf.d/90-persistent.conf: Storage=persistent,
+     SystemMaxUse=50M — sized for 1GB-RAM boxes; journalctl --flush verified, boot
+     archives now accumulate). rsyslog kern.log independently carries kernel PM lines
+     (verified: 2/2 EXP-D suspend entries present on .104). Next EXP-G/press-round
+     run leaves a durable on-disk trail even if the board wakes-in-ms + crashes on resume.
+   - first-boot.sh --deploy now enables journald persistence automatically (wired this
+     tick) → .136/.197 get it on their return battery.
+   - Cross-check while there: .104 dmesg stamps for the two EXP-D runs (mono 3092/3543 s
+     = wall 23:23/23:31 ✓ match exp-d*.log mtimes): entry→exit spans 1.2 s / 1.4 s for
+     "8s" alarms — consistent with the 23:2x ms-freeze measurement (the ~1.3 s is
+     suspend-prepare + CPU-bring-up, freeze itself ms). M2 timing internally consistent
+     on this board.
+   NEXT: unchanged — .197 power cycle (user) → arm UART → FORCE=1 exp-g.sh .197
+   (Stage 1, now journald-backed) → Stage 2 prewrite 32768; .136 power cycle →
+   EXP-A/B press rounds with user at bench.
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?

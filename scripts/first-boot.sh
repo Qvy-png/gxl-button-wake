@@ -97,6 +97,13 @@ case "$OUT" in *"BOOST_NODE=present(disabled)"*|*"BOOST_NODE=absent"*) : ;; *) e
 case "$OUT" in *"WAKEALARM=[]"*|*"WAKEALARM=[0]"*) : ;; *) echo "WARN stale wakealarm armed — clear before any suspend test";; esac
 
 if [ "$DEPLOY" = 1 ] && [ "$FAIL" = 0 ]; then
+    # journald persistence: the volatile journal silently destroyed the .178
+    # wdt-check boot forensics (2026-12-12) — a board that wakes-in-ms then
+    # crashes/resumes leaves NO trace without it. Cap 50M (1GB-RAM boxes).
+    echo "== enabling persistent journald (50M cap) =="
+    ssh -o BatchMode=yes -o ConnectTimeout=6 "root@$IP" \
+      'mkdir -p /etc/systemd/journald.conf.d /var/log/journal && printf "[Journal]\nStorage=persistent\nSystemMaxUse=50M\n" > /etc/systemd/journald.conf.d/90-persistent.conf && journalctl --flush' \
+      && echo "JOURNALD=persistent" || echo "WARN journald persist enable failed"
     echo "== deploying kits =="
     "$REPO/scripts/deploy-test-ko.sh" "$IP" || { echo "FAIL test-ko deploy"; exit 1; }
     "$REPO/scripts/deploy-vrtc-patch.sh" "$IP" || { echo "FAIL vrtc deploy"; exit 1; }
