@@ -591,6 +591,27 @@ NEXT-BOOT CHECKLIST for aml-2:
    now with the FUNCTIONAL gate) → FORCE=1 exp-f-prod.sh <ip> 60 → EXP-E;
    EXP-A/B press rounds per docs/exp-runbook.md + docs/button-test-guide.md.
 
+## TICK 2026-12-12 22:2x (all 4 boards dark — ping sweep + aml-3 UART ttyUSB0 re-probed
+   SILENT via break+`id` echo test, no power cycle): board-independent — UPSTREAM POSTING
+   KIT for the vrtc patch series (posting was "awaits user"; now also fully de-risked):
+   - NEW `docs/upstream-posting-kit.md`: apply+checkpatch VERIFIED against real upstream
+     master (v7.4-rc6 tip 007722b8211f, via worktree from the rouge bare clone):
+     0001 applies clean, 0002 stacks clean, checkpatch --strict 0/0/0 both,
+     `Fixes: 6ef35398e827` confirmed present upstream. Master's extra file touch
+     (4dd10fbbeb9c treewide devm_kmalloc_obj) does not affect the hunks.
+   - Routing settled from MAINTAINERS + file git log: To: Alexandre Belloni (RTC subsys),
+     Cc: linux-rtc, linux-amlogic, Neil Armstrong (driver author), Martin Blumenstingl.
+     Trap avoided: "AMLOGIC RTC DRIVER" MAINTAINERS section is the A4 driver only — wrong
+     route for meson-vrtc.
+   - Cover letter drafted + format-patch/send-email regeneration recipe (fixes the
+     [PATCH]/[PATCH 2/2] numbering + missing diffstat in the stored files). HARD GATE
+     written into the kit: the cover letter's "wakes on time" claim may only be sent
+     after accept-vrtc PASS + exp-f-prod ON-TIME on a real board.
+   NEXT when a board returns: chain per runbook — `scripts/first-boot.sh <ip>
+   --deploy` → deploy-vrtc-patch.sh → reboot → accept-vrtc.sh .197 (serial,
+   functional gate) → FORCE=1 exp-f-prod.sh <ip> 60 → EXP-E; EXP-A/B press
+   rounds per docs/exp-runbook.md + docs/button-test-guide.md.
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?
