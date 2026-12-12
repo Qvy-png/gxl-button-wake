@@ -612,6 +612,32 @@ NEXT-BOOT CHECKLIST for aml-2:
    functional gate) → FORCE=1 exp-f-prod.sh <ip> 60 → EXP-E; EXP-A/B press
    rounds per docs/exp-runbook.md + docs/button-test-guide.md.
 
+## TICK 2026-12-12 22:3x (all 4 boards dark — ping sweep + aml-3 UART ttyUSB0 re-probed
+   SILENT, no power cycle): board-independent — STOCK ANDROID VENDOR DTBs EXTRACTED +
+   PHASE-1 RE CORROBORATED (docs/vendor-stock-dtb-corroboration.md, artifacts in
+   dt/vendor-stock/).
+   - The dump-triage skill's "boot is encrypted" claim is WRONG for this dump: boot
+     partition (MPT @0x4fc00000) is plaintext ANDROID!; second-stage gzip @0xaf1000 holds
+     the AML_ multi-DTB table → 6 DTBs = gxlx2 p291/p295 × 1g/2g/3g — the fleet's OWN
+     board types from its factory firmware.
+   - CONFIRMED on real board firmware: /pm exit_reg 0xc810023c + debug_reg 0xc81000a8
+     (byte-exact vs our kos); aml_vrtc alarm_reg_addr == debug_reg (4th proof of the
+     16:4x correction); NO AO gpio-intc node exists (only GIC + CBUS @c1109880,
+     channel-interrupts SPI 64–71) and ZERO wakeup-source properties → Phase-1
+     "wake = BL30 feature, not a Linux AO irqchip" is now hardware-firmware-proven;
+     wake SMC 0x82000042 sits inside the vendor secmon SMC space (in_base 0x82000020).
+   - NEW LEAD for EXP-E: vendor watchdog node carries suspend_timeout=6 / firmware_timeout=6
+     (s). Possible BL30 suspend window — correlates eerily with our ≤8s-only proven alarms.
+     EXP-E rule strengthened: read exit_reg>>28 after EVERY rung, accept {3,7} as
+     alarm-family; a ~6s AUTO(7) wake regardless of alarm duration = BL30 window confirmed.
+   - IR line ground truth: rc@c8100580 (AO bus, GIC SPI 196, pinctrl function "remote") —
+     GPIOAO_7 muxes into the IR controller block, not the CBUS intc; EXP-A prior unchanged
+     (no evidence BL30 watches AO GPIO unconditionally — still the open question).
+   NEXT when a board returns: unchanged chain per runbook — `scripts/first-boot.sh <ip>
+   --deploy` → deploy-vrtc-patch.sh → reboot → accept-vrtc.sh .197 (serial, functional
+   gate) → FORCE=1 exp-f-prod.sh <ip> 60 → EXP-E (now with the exit_reg-per-rung rule);
+   EXP-A/B press rounds per docs/exp-runbook.md + docs/button-test-guide.md.
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?
