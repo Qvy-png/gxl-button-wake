@@ -404,9 +404,31 @@ NEXT-BOOT CHECKLIST for aml-2:
    `rtcwake -m no -s 60` with 0002 ko live) → EXP-E ladder; EXP-A/B press
    rounds per docs/exp-runbook.md + docs/button-test-guide.md.
 
+## TICK 2026-12-12 20:0x (all 4 boards dark — ping sweep + aml-3 UART ttyUSB0 re-probed
+   SILENT, no power cycle): board-independent — EXP-B PATH PRE-BUILT (no build stall
+   during a live session).
+   - NEW `scripts/build-dtb.sh`: codifies repo dt/ → rouge 7.2 worktree sync, builds
+     BOTH DTBs, verifies via dtc round-trip (gpio-keys present, cpu-boost disabled in
+     both, ao-wake absent in v2 / present+wakeup-source+keycode in v3), stages to
+     `artifacts/dtb/`. Ran clean: v2 rebuild md5 6a3f1ca45a86e83c98fb53da9e5dbb45 =
+     BIT-EXACT vs the deployed artifact dt/*.dtb (0 normalized diff lines);
+     v3 (`meson-gxlx2-s905w-q96x-rouge-ao-wake.dtb`, md5 b5485bba64065df2f5c429b073c1d0a9)
+     differs from v2 by EXACTLY the ao-wake node.
+   - v3 node verified against `src/gxl-ao-wake` driver source: compatible match,
+     reg entry 0 = AO ctrl window (exit_reg/alarm inside), no 2nd entry (EXP-C
+     contingency stays off), wakeup-source gates device_may_wakeup → SMC arm.
+   - Consequence: EXP-B pass now costs one deploy step (v3 DTB + gxl-ao-wake.ko),
+     not a build+verify cycle. Re-run build-dtb.sh after ANY dt/ source change.
+   NEXT when a board returns: unchanged chain — `scripts/first-boot.sh <ip>
+   --deploy` → accept-vrtc.sh on .197 (serial) → EXP-F 60s (production form: plain
+   `rtcwake -m no -s 60` with 0002 ko live) → EXP-E ladder; EXP-A/B press
+   rounds per docs/exp-runbook.md + docs/button-test-guide.md.
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?
+   PASS path pre-staged: v3 DTB with ao-wake node already built (artifacts/dtb/,
+   see 20:0x tick) — deploy v3 + gxl-ao-wake.ko, no build needed.
 3. EXP-C: if B fails — ko ioremaps 0xc81009880, readback proves block; arm ch0 (PIN_SEL=7,
    EDGE_POL falling, clear STATUS), then repeat B.
 4. EXP-D (after ANY wake): read 0xc810023c>>28 resume-method nibble; cross-check pm.h enum.
