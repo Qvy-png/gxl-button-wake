@@ -14,6 +14,12 @@ podman run --rm --security-opt label=disable \
   apt-get -qq update >/dev/null
   apt-get -qq -y install build-essential gcc-aarch64-linux-gnu \
       binutils-aarch64-linux-gnu flex bison libelf-dev dwarves >/dev/null 2>&1
+  # syncconfig is MANDATORY: M= builds never regenerate autoconf.h from .config,
+  # so a stale autoconf silently produces wrong struct-module offsets (BTF fields
+  # shift .exit by 24B -> module loads [permanent], rmmod EBUSY — proven 2026-12-12).
+  make -C /k ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- syncconfig >/dev/null
+  grep -q "define CONFIG_DEBUG_INFO_BTF_MODULES" /k/include/generated/autoconf.h \
+    || { echo "FATAL: autoconf.h lacks BTF_MODULES — does not match board kernel"; exit 1; }
   make -C /k M=/m -j16 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
       LOCALVERSION=-edge-meson64 KBUILD_MODPOST_WARN=1 modules 2>&1 | tail -12
   aarch64-linux-gnu-objcopy --remove-section=.BTF /m/gxl-wake-test.ko

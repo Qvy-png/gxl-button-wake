@@ -19,11 +19,12 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
   25s alarm; button DTB + AllowSuspend fix already deployed; UART on ttyUSB0). Ping-check
   opportunistically only.
 - aml-1 (.104) = **BENCH #3 (released by user 2026-12-12 — "just a testing board", ha-panel
-  verified fully committed: 592c71d == forgejo)**. Panel services stopped+disabled, boot DTB
-  backed up (.pre-button.bak — same rouge DTB family, button DTB deployable), phy-relink hook
-  deployed, AllowSuspend=yes. NO serial tap and user cannot power-cycle today: prefer it for
-  non-suspend experiments; suspend tests only with the proven-safe recipe
-  (rtcwake -m no -s 8 && systemctl suspend → ≤8s alarm + hook relinks → ssh returns).
+  verified fully committed: 592c71d == forgejo)**. NOTE 15:45 tick: ha-panel was actually
+  still enabled+active (ROADMAP claim was stale). Button DTB DEPLOYED + boot-verified
+  2026-12-12 16:0x: gpio-keys input0/event0 KEY_POWER, irq 32 meson-gpio-irqchip 7 Edge
+  armed, HandlePowerKey=ignore drop-in in place, live DTB backed up /root/live-dtb.*.bak.
+  Test ko gxl-wake-test live (md5 1421cff3, rmmod-OK). **DARK since 15:06 EXP-D suspend —
+  8s alarm failed to fire (see CURRENT BLOCKER) — needs user power cycle.**
 
 ## Established facts (do not re-derive)
 - Deep suspend + RTC alarm wake WORKS (8s alarms 2/2; 25s failed once — duration ladder pending)
@@ -47,7 +48,17 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
-## CURRENT BLOCKER: ALL bench boards dark awaiting user power-cycle (2026-12-12 13:5x)
+## CURRENT BLOCKER: ALL FOUR boards dark awaiting user power-cycle (2026-12-12 ~16:1x)
+aml-1 (.104) DARK since EXP-D attempt 15:06: ran the "proven-safe" recipe
+(rtcwake -m no -s 8 && systemctl suspend) → 8s RTC alarm NEVER FIRED (~12 min dark, ARP
+incomplete). ⇒ DOCTRINE REVISED: the ≤8s alarm backstop is NOT a guarantee — intermittent
+alarm-wake failure hits 8s alarms too (matches aml-3's 15s-fail/8s-pass flakiness: it is
+INTERMITTENT, not duration-only). No board in the fleet is safe for unattended suspend
+until the alarm flakiness is root-caused (EXP-E time_out lead still open).
+Button DTB + ko were LIVE at suspend time, so on next boot: dmesg will show whether the
+ko's PM notifier ran; exit_reg readout still owed (EXP-D incomplete).
+ALL boards need a physical power cycle from the user: .104 (stuck-in-suspend),
+.136 (KEY_POWER off), .178 (asleep), .197 (asleep).
 aml-2 (.136) dark since KEY_POWER poweroff; aml-4 (.178) dark since wdt check (see Board roles);
 aml-3 (.197) dark since failed 25s alarm — UART CONFIRMED SILENT 2026-12-12 ~15:00 tick
 (Enter + `id` produce zero echo → truly asleep/off, not a PHY stall; power cycle is the only path).
@@ -77,7 +88,17 @@ aml-1 (.104) = production, read-only.
    `scripts/build-ko.sh` (rebuild), `scripts/deploy-test-ko.sh <ip>` (scp+insmod+rmmod verify),
    `scripts/exp-ab.sh arm0|arm6 [wait<=8]` (full EXP-A/B run incl. HandlePowerKey=ignore,
    ≤8s RTC backstop guard, post-resume forensics to /root/exp-ab.log).
-   Artifact: /home/qvy/.hermes/cache/scratch/gxl-wake-test.ko md5 950eb6966bde4780a9c728bd6ba70719.
+   - Artifact: /home/qvy/.hermes/cache/scratch/gxl-wake-test.ko md5 950eb6966bde4780a9c728bd6ba70719.
+     **REBUILT 2026-12-12 16:0x → md5 1421cff3f97e274bc5879a73c6dbdd83**: previous ko loaded
+     [permanent] (rmmod EBUSY @ refcnt 0) — root cause: rouge worktree .config had silently
+     lost DEBUG_INFO_BTF(+_MODULES)+STACKPROTECTOR_PER_TASK (olddefconfig-without-CROSS_COMPILE
+     hazard); the 4 BTF fields in struct module shift .exit +24B, so __this_module.exit landed
+     wrong and the kernel saw init&&!exit → permanent. FIX: worktree .config RESEEDED from the
+     board's own /boot/config-7.2.15-edge-meson64 + olddefconfig INSIDE the container (pahole
+     required — BTF depends on PAHOLE_VERSION>=122; a pahole-less run poisons .config with
+     explicit "not set" — re-seed after any such failure). build-ko.sh hardened: runs
+     syncconfig before the M= build (M= builds NEVER regenerate autoconf.h) + BTF guard.
+     This also un-breaks WiFi-loop module builds against the same worktree.
 => TICK 2026-12-12 15:3x (all 3 benches still dark; aml-3 UART silent again): vendor
    gx_pm.c re-read → debug_reg is a WRITABLE time_out knob (see Established facts) —
    ko rebuilt with writable `debug` attr (new md5 d41dab30c905cba6a28193829a5e1bab),
@@ -145,6 +166,9 @@ NEXT-BOOT CHECKLIST for aml-2:
    TOOLING READY 15:3x: `scripts/exp-e.sh probe|<dur_s>|settimeout <v>` (refuses >8s without
    FORCE=1 — a lost wake costs a user power-cycle; run only in a user-present session).
    Test ko rebuilt with WRITABLE `debug` attr (time_out hypothesis): md5 d41dab30c905cba6a28193829a5e1bab.
+   UPDATE 16:1x: EXP-D/E BLOCKED — aml-1 went dark on the ≤8s recipe itself (see CURRENT
+   BLOCKER). All suspend-class experiments now require a user-present session on a board
+   WITH serial (aml-3) or explicit user acceptance of the power-cycle cost.
 
 ## Phase 1 (superseded notes)
 - RE MATERIALS located 2026-12-12: mainline driver pattern = drivers/irqchip/irq-meson-gpio.c
