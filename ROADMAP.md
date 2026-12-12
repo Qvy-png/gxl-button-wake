@@ -43,7 +43,9 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 aml-2 (.136) dark since KEY_POWER poweroff; aml-4 (.178) dark since wdt check (see Board roles);
 aml-3 (.197) dark since failed 25s alarm. aml-1 (.104) = production, read-only.
 => Board-dependent gates (evtest capture, Phase 1 wake test) are BLOCKED on user power cycles.
-=> Board-INDEPENDENT work proceeds: Phase 1 AO-intc RE on the host (vendor BSP + dumps).
+=> Board-INDEPENDENT work DONE 2026-12-12 14:3x: Phase 1 AO wake RE COMPLETE
+   (docs/phase1-ao-wake-re.md) — wake is a BL30 firmware feature, NOT an AO-intc irqchip DT
+   node. Experiment queue EXP-A..E ready for first live board.
 
 ## Phase 0 SOLVED (2026-12-12 13:2x)
 Root cause of the gpio-keys EINVAL was NOT the GIC/SPI-64 collision theory:
@@ -76,7 +78,36 @@ NEXT-BOOT CHECKLIST for aml-2:
    IRQCHIP_SKIP_SET_WAKE (irq_set_irq_wake does not propagate) AND the CBUS block dies
    in suspend. Binding success ≠ wake capability. Phase 1 (AO intc RE) is the remaining work.
 
-## Phase 1: AO-side wake arming (the RE project)
+## Phase 1: AO-side wake arming — RE COMPLETE 2026-12-12 (docs/phase1-ao-wake-re.md)
+**Architecture answer: wake is a BL30 (AO ARC MCU) firmware feature, NOT a Linux irqchip.**
+- No vendor tree (3.14 LE, 4.9 deadpool GX DTs incl. p281/p212 refs) carries an AO gpio-intc
+  DT node; vendor power key = `gpio_keypad` POLLING mode; mainline AO-intc pattern exists
+  only for the new A4 SoC. The old "AO intc DT + irq-meson-gpio params" deliverable sketch
+  is REPLACED by: wake-arming driver (SMC + resume key-synthesis).
+- Wake arming = SMC `0x82000042` with reason value (pm.h: POWER_KEY_WAKEUP=6, RTC=3,
+  REMOTE=2, CEC=8, ETH_PHY=10) — vendor gx_pm.c `suspend_reason_store`; BL30 log line
+  "process command 00000006" matches value 6 exactly (Libre Computer field log, GXL).
+- Resume forensics: `exit_reg = 0xc810023c` upper nibble = resume method (vendor pm node);
+  `debug_reg = 0xc81000a8` = VRTC (BL30 suspend timer).
+- The real edge during suspend is eaten by BL30 (GIC dead) — vendor synthesizes the keypress
+  in gpio_keypad RESUME when get_resume_method()==POWER_KEY_WAKEUP. Our design must do the same.
+- Armbian fleet suspend patch sends NO wake SMC, yet RTC alarm wakes → BL30 watches RTC
+  unconditionally; whether it also watches AO GPIO unconditionally = EXP-A (free test).
+- CBUS intc map cross-checked vs official S905X GPIO User Guide: STATUS/CLEAR=cbus 0x2620,
+  PIN_SEL=0x2621/2 (gpioAO inputs 13..0 → GPIOAO_7=input 7 ✓), FILTER gives [3n]*125ns
+  HW debounce — button bounce handled in HW.
+- AO intc block @0xc81009880 remains ARCHITECTURAL INFERENCE (CBUS+0x9880 mirror) — EXP-C
+  write-readback settles it.
+
+### Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
+1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
+2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?
+3. EXP-C: if B fails — ko ioremaps 0xc81009880, readback proves block; arm ch0 (PIN_SEL=7,
+   EDGE_POL falling, clear STATUS), then repeat B.
+4. EXP-D (after ANY wake): read 0xc810023c>>28 resume-method nibble; cross-check pm.h enum.
+5. EXP-E: RTC duration ladder (5/8/15/25s) with exit_reg reads — may explain the ≤8s ceiling.
+
+## Phase 1 (superseded notes)
 - RE MATERIALS located 2026-12-12: mainline driver pattern = drivers/irqchip/irq-meson-gpio.c
   (6.18 fleet worktree ~/build/cache/sources/linux-kernel-worktree/6.18__meson64__arm64) —
   INIT_MESON_A4_AO_COMMON_DATA + a4_ao_params + "amlogic,a4-gpio-ao-intc" prove the AO variant
