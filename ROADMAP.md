@@ -58,6 +58,9 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
 ## CURRENT BLOCKER: ALL FOUR boards dark awaiting user power-cycle (2026-12-12 ~16:1x)
+**STATUS REVISED 2026-12-12 21:1x:** .178 also now dark (warm-cycled after full bench-#2
+prep — DTB v2 + gates + INITRAMFS-VERIFIED patched vrtc all staged on disk; cold power
+cycle should return it fully armed, see 21:1x tick). All four boards await power cycle.
 **STATUS REVISED 2026-12-12 20:5x:** user power-cycled ALL boards at 20:00 (all four were
 UP+ssh-alive). Since then: .197 + .136 bricked by vrtc acceptance attempts (root-caused,
 see TICK 20:1x→20:5x below — initramfs stock ko), .104 dark on warm reboot after the
@@ -476,6 +479,36 @@ NEXT-BOOT CHECKLIST for aml-2:
    (fixed) → reboot → battery green incl VRTC_LIVE=matches-disk → `accept-vrtc.sh .197`
    (first REAL test of patches 0001+0002) → EXP-F 60s → EXP-E ladder. .136/.104: same
    deploy+reboot to arm them, acceptance stays on .197 first per doctrine.
+
+## TICK 2026-12-12 21:1x (.178 was UP = only live board; ended ALL 4 dark again):
+   .178 PREPPED AS FULLY-ARMED BENCH #2 (non-suspend class per its gate), then lost to
+   the warm-cycle:
+   - Identity check: .178 IS rouge-family (`Rouge x96Q S905L`, boots
+     /usr/lib/linux-image-7.2.15-edge-meson64/amlogic/meson-gxlx2-s905w-q96x-rouge.dtb,
+     cpu-boost already disabled on-disk) → v2 button DTB applies.
+   - Mandatory pre-deploy diff (live DTB vs v2 artifact, dtc-normalized): delta is
+     EXACTLY the intended changeset (gpio-keys irq-button node, DVFS clocks on cpu0-3,
+     ir@580 disabled) — no board-specific on-disk surgery on .178 to lose.
+   - Deployed: v2 DTB both applicable paths (backup .pre-button-v2.bak, md5 6a3f1ca4
+     verified), /etc/systemd/logind.conf.d/90-ignore-powerkey.conf, phy-relink hook
+     (rebuilt from scratch as tracked artifact scripts/10-phy-relink — it had only ever
+     existed on-board), patched vrtc ko via FIXED deploy-vrtc-patch.sh → live rmmod
+     refused (refcnt 1) → STAGED path: disk + initramfs regen, INITRAMFS-VERIFIED ✓
+     (first clean run of the fixed script end-to-end).
+   - Warm cycle (sysrq b) to activate → **DARK at +15 min, no serial on .178, WiFi-only
+     network, LAN MAC sweep found no lease.** Best explanation: rouge warm-boot eMMC
+     big-read flake (PXE fallthrough, same class as rouge-c/.197 and the .104 dark-after-
+     FIXED-deploy — which was blamed on PHY stall but shares this cause as an alternative).
+     Cold boot (user power cycle) is the recovery; the 20:00 cold boots were all clean.
+   - LESSON: on rouge boards WITHOUT serial, prefer deferring reboots to user-present
+     windows; disk-staged state survives, so deploy-then-reboot-later is strictly safer
+     than deploy-and-immediately-warm-cycle. .178's on-disk state is now fully armed:
+     first power-on → `scripts/first-boot.sh 192.168.1.178` should show ALL-GREEN incl.
+     VRTC_LIVE=patched (initramfs carries it now) + gpio-keys bound → evtest capture
+     gate can close on .178 OR .136 (whichever returns first).
+   - ALL FOUR boards dark awaiting user power cycles (.104 EXP-D brick, .136 acceptance
+     brick, .178 warm-cycle dark, .197 acceptance brick). On .197 (serial) the chain
+     resumes: deploy-vrtc-patch.sh (fixed) → reboot → battery → accept-vrtc.sh → EXP-F → EXP-E.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)

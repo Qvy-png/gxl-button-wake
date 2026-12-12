@@ -1,0 +1,12 @@
+#!/bin/bash
+# system-sleep hook: meson_gxl PHY stalls after deep resume (end0 reconfigures,
+# never re-links). Force a down/up cycle on resume so the box is reachable again.
+# Fleet-proven pattern (aml-3 deploy 2026-12-11); rebuilt 2026-12-12 as a tracked
+# artifact because the hook only existed on-board and boards go dark.
+[ "$1" = "post" ] || exit 0
+IF=end0
+ip link show "$IF" >/dev/null 2>&1 || exit 0
+ip link set "$IF" down
+sleep 1
+ip link set "$IF" up
+logger -t phy-relink "forced relink on $IF after resume"
