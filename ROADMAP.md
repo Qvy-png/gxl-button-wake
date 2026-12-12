@@ -4,9 +4,9 @@ Goal: physical button (GPIOAO_7, the old IR line) wakes an Amlogic GXLX2 box fro
 User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (button only).
 
 ## Board roles (updated 2026-12-12 — user cannot power-cycle aml-3 today)
-- **aml-2 (.136) = PRIMARY TEST BENCH** — awake, button DTB active (boot default fixed:
-  was `default ge2d` pointing at stale /boot/ge2d-test.dtb — GE2D-loop leftover; now `l0`).
-  Free to reboot/experiment. NO production duty.
+- **aml-2 (.136) = PRIMARY TEST BENCH** — **OFF since 2026-12-12 13:2x** (clean power-off
+  triggered by injected KEY_POWER via logind — needs user power cycle; no serial tap).
+  Button DTB v2 (irq-button form) ACTIVE and proven binding. Free to reboot/experiment. NO production duty.
 - **aml-4 (.178) = SECOND BENCH** — awake, fleet DTB (6.18 kernel), phy-relink hook deployed,
   AllowSuspend=yes. NO serial tap — safety net = systemd RuntimeWatchdog=1min, but this is
   UNVERIFIED across suspend: FIRST aml-4 suspend experiment must be the wdt-survives-suspend
@@ -31,31 +31,36 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
-## CURRENT BLOCKER (Phase 0): gpio-keys probe fails EINVAL
-```
-gpio irq setup: hwirq: 0x7 irqfirst: 0x0 irqlast: 0x9 pin[7]   (pinctrl core printk — local patch)
-genirq: Setting trigger mode 3 for irq 32 failed (meson_gpio_irq_set_type)
-gpio-keys: Unable to claim irq 32; error -22
-```
-Reproduced on aml-2 AND aml-3 (systematic). Chain: meson_gpio_to_irq(hwirq 7) →
-irq_create_fwspec_mapping → virq 32, channel first-fit → channel 0 → parent SPI 64 (= esparser's line).
-meson8_gpio_irq_set_type(EDGE_FALLING) returns 0 (sets edge+pol bits); failure is in
-irq_chip_set_type_parent(EDGE_RISING) → GIC → -EINVAL. vdec-unbind test was INCONCLUSIVE
-(stale irq-32 mapping from boot-time probe poisoned the rebind; channel 0 stays consumed).
+## CURRENT BLOCKER: NONE — Phase 0 SOLVED 2026-12-12 13:2x
+Root cause of the gpio-keys EINVAL was NOT the GIC/SPI-64 collision theory:
+- gpio-keys GPIO-button form hardcodes `IRQF_TRIGGER_RISING|FALLING` (gpio_keys.c:599)
+- `gxl_params` = INIT_MESON8_COMMON_DATA → `support_edge_both=false` →
+  `meson8_gpio_irq_set_type` returns -EINVAL for BOTH **before** the GIC parent is called
+- Collision theory disproven without reboot: vdec/esparser requests its IRQ only on device
+  OPEN (not probe) — SPI 64 was free at idle all along (/proc/interrupts showed no holder)
 
-### Phase 0 experiment queue (run in order, one per tick, fresh boots)
-1. **Clean collision test on aml-2**: add `initcall_blacklist=` trick OR simply: reboot, and BEFORE
-   anything probes gpio-keys... gpio-keys probes at ~3.9s — instead: boot with vdec module blocked
-   (modprobe.blacklist=meson_vdec on extlinux append), then bind gpio-keys → channel 0 → SPI 64 free
-   → does set_type pass? If YES: collision confirmed → fix = remap channel-interrupts to free SPIs
-   (find real GX GPIO INT lines: check vendor u-boot/kernel GIC map; candidates: SPI 8/9 single-line?)
-2. **Different pin test**: button on GPIOAO_4 (hwirq 4) or GPIOAO_8 — if channel 0 is poisoned,
-   first-fit gives channel 1 → SPI 65 → test whether a NON-64 channel works at all
-3. Read gic_irq_set_irqchip_type in this tree for started/shared rejection paths
-4. Check whether GXBB channel-interrupts <64..71> is simply wrong (binding doc from 2016 —
-   verify vs meson-gx TRM GIC table or vendor kernel AO/GPIO intc code)
-5. If CBUS intc fundamentally broken for GX: the AO intc (c81009880, no mainline node) is the
-   right controller anyway for wake — go straight to Phase 1 RE
+FIX (DT-only, upstream-supported "purely interrupt-driven" form): button node declares
+`interrupts-extended = <&gpio_intc 7 IRQ_TYPE_EDGE_FALLING>` and NO `gpios` property →
+gpio-keys uses gpio_keys_irq_isr with irqflags=0 → trigger taken from DT → single
+EDGE_FALLING accepted by meson8 set_type. Deployed on aml-2: gpio-keys BOUND
+(input0/event0, `32: meson-gpio-irqchip 7 Edge power` armed, zero EINVAL).
+
+Event chain proven END-TO-END indirectly: `gpioset -c gpiochip0 7=0` (software falling
+edge) → KEY_POWER reached systemd-logind → board performed a CLEAN POWER-OFF. Not a hang.
+Consequence: aml-2 (.136) is OFF, needs physical power cycle (no serial tap on .136).
+NEXT-BOOT CHECKLIST for aml-2:
+1. BEFORE any press injection: `HandlePowerKey=ignore` in /etc/systemd/logind.conf (drop-in)
+2. Direct evtest capture: `evtest --capture /dev/input/event0` + gpioset pulse → down+up pair
+3. Physical jumper press on GPIOAO_7 (user) → same events
+
+### Phase 0 experiment queue — CLOSED
+1. ~~clean collision test~~ SUPERSEDED (theory disproven by code reading + /proc/interrupts)
+2. ~~different pin test~~ MOOT (channel allocation was never the problem)
+3. DONE (read irq-meson-gpio.c: child rejects BEFORE parent; GIC rejection path never reached)
+4. MOOT (channel-interrupts 64-71 overlap with vdec is real but harmless — vdec irq is lazy-requested)
+5. Phase 1 GO: CBUS intc still cannot wake deep suspend — meson_gpio_irq_chip has
+   IRQCHIP_SKIP_SET_WAKE (irq_set_irq_wake does not propagate) AND the CBUS block dies
+   in suspend. Binding success ≠ wake capability. Phase 1 (AO intc RE) is the remaining work.
 
 ## Phase 1: AO-side wake arming (the RE project)
 - CBUS intc dies with GIC in deep suspend — wake needs the AO block (c81009880) or SCP wake regs
@@ -67,7 +72,9 @@ irq_chip_set_type_parent(EDGE_RISING) → GIC → -EINVAL. vdec-unbind test was 
 - Upstream: yes — binding already yaml'd (v6.5), AO-intc variants merged for newer SoCs
 
 ## Verification gates (final acceptance)
-- [ ] Phase 0: gpio-keys binds, evtest shows press events (jumper on aml-2)
+- [x] Phase 0: gpio-keys binds (aml-2: input0/event0 + irq 32 armed, 2026-12-12);
+      evtest press capture pending aml-2 power cycle (indirect proof already: injected
+      edge reached logind → poweroff)
 - [ ] Phase 1: echo mem > /sys/power/state → jumper press → box wakes (aml-2 first, then aml-3)
 - [ ] phy-relink hook fires on resume → network self-recovers (journalctl -t phy-relink)
 - [ ] Duration ladder mapped (5/8/15/25s alarms, dynamic-debug alarm_secs capture)

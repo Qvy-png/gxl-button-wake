@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Copyright (c) 2018 Martin Blumenstingl <martin.blumenstingl@googlemail.com>.
+ * Based on meson-gxl-s905d-p231.dts:
+ * - Copyright (c) 2016 Endless Computers, Inc.
+ * - Copyright (c) unifreq
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include "meson-gxl-s905w-p281.dts"
+
+/ {
+        compatible = "amlogic,p281", "amlogic,s905w", "amlogic,meson-gxl";
+        model = "Rouge x96Q S905(L?) based on meson-gxl-s905w-x96w";
+
+	aliases {
+		serial0 = &uart_AO;   /* Console */
+		ethernet0 = &ethmac;
+	};
+
+	leds {
+		compatible = "gpio-leds";
+		status = "okay";
+		sys_led {
+			label = "sys_led";
+			gpios = <&gpio GPIODV_24 GPIO_ACTIVE_HIGH>;
+			default-state = "on";
+			linux,default-trigger = "heartbeat";
+		};
+		net_led {
+			label = "net_led";
+			gpios = <&gpio GPIOX_0 GPIO_ACTIVE_HIGH>;
+			default-state = "off";
+		};
+	};
+
+	/* Front-panel power button (replaces the IR remote module).
+	 * Wired where the TSOP used to sit: signal pad = GPIOAO_7 (AO domain,
+	 * stays powered in deep suspend), other leg = GND. Press pulls low.
+	 * NOTE: declared as a pure interrupt-driven button (no 'gpios'
+	 * property). The gpio-button form makes gpio-keys request
+	 * IRQF_TRIGGER_RISING|FALLING (both edges), which the GX GPIO irq-mux
+	 * cannot do (no both-edge bit in REG_EDGE_POL) -> request_irq fails
+	 * with -EINVAL. The CBUS gpio_intc hwirq space numbers the AO bank
+	 * first, so GPIOAO_7 == hwirq 7 (same value the gpiod_to_irq path
+	 * passed to the mux). Single falling edge = press. */
+	gpio-keys {
+		compatible = "gpio-keys";
+		wakeup-source;
+		pinctrl-names = "default";
+		pinctrl-0 = <&button_ao_pins>;
+
+		power-button {
+			label = "power";
+			interrupts-extended = <&gpio_intc 7 IRQ_TYPE_EDGE_FALLING>;
+			linux,code = <KEY_POWER>;
+			wakeup-source;
+			debounce-interval = <50>;
+		};
+	};
+};
+
+/* SDIO wifi: AP6255 */
+&sd_emmc_a {
+	status = "okay";
+	max-frequency = <40000000>;
+};
+
+/* SD card */
+&sd_emmc_b {
+	status = "okay";
+	bus-width = <4>;
+	cap-sd-highspeed;
+	max-frequency = <50000000>;
+};
+
+/* eMMC */
+&sd_emmc_c {
+	status = "okay";
+	bus-width = <8>;
+	max-frequency = <58823529>;
+};
+
+/* Console UART */
+&uart_AO {
+	status = "okay";
+	pinctrl-0 = <&uart_ao_a_pins>;
+	pinctrl-names = "default";
+};
+
+/* S905W only has access to its internal PHY */
+&ethmac {
+	status = "okay";
+	phy-mode = "rmii";
+	phy-handle = <&internal_phy>;
+};
+
+&internal_phy {
+	status = "okay";
+	pinctrl-0 = <&eth_link_led_pins>, <&eth_act_led_pins>;
+	pinctrl-names = "default";
+	max-speed = <100>;
+};
+
+&apb {
+	ge2d: ge2d@160000 {
+		compatible = "amlogic,gxl-ge2d";
+		reg = <0x0 0x160000 0x0 0x10000>;
+		interrupts = <GIC_SPI 150 IRQ_TYPE_EDGE_RISING>;
+		clocks = <&clkc CLKID_VAPB>, <&clkc CLKID_G2D>;
+		clock-names = "vapb", "g2d";
+		resets = <&reset RESET_GE2D>;
+		power-domains = <&pwrc PWRC_GXBB_VPU_ID>;
+		amlogic,canvas = <&canvas>;
+	};
+
+	mali: gpu@c0000 {
+		/* Mali 450-MP2 */
+		interrupts = <GIC_SPI 160 IRQ_TYPE_LEVEL_HIGH>,
+			<GIC_SPI 161 IRQ_TYPE_LEVEL_HIGH>,
+			<GIC_SPI 162 IRQ_TYPE_LEVEL_HIGH>,
+			<GIC_SPI 163 IRQ_TYPE_LEVEL_HIGH>,
+			<GIC_SPI 164 IRQ_TYPE_LEVEL_HIGH>,
+			<GIC_SPI 165 IRQ_TYPE_LEVEL_HIGH>,
+			<GIC_SPI 166 IRQ_TYPE_LEVEL_HIGH>,
+			<GIC_SPI 167 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "gp", "gpmmu", "pp", "pmu",
+			"pp0", "ppmmu0", "pp1", "ppmmu1";
+	};
+};
+
+&hdmi_tx {
+    compatible = "amlogic,meson-gxlx2-dw-hdmi";
+    reg = <0x0 0xda800000 0x0 0x10000>;
+};
+
+/* SCP clamps SYS_PLL to 1200MHz; quad-A53 GXLX2 parts do 1536 (1070mV proven).
+ * Driver gates on num_online_cpus()>=4, so genuine dual-core S905W stays put. */
+/ {
+	cpu_boost: cpu-boost {
+		compatible = "amlogic,gxl-cpu-boost";
+		target-hz = <1632000000>;
+	};
+};
+
+/* rouge-c DVFS surgery (2026-12-10, now folded into source): SCP fw clamps
+ * SYS_PLL to 1200 MHz (SCP-safe policy); OPP table lists to 2016 but hardware
+ * refuses. clocks=<&scpi_dvfs 0> restores cpufreq/DVFS plumbing. The former
+ * /delete-property/ clocks broke it; on-disk DTBs carried the surgery until now. */
+&cpu0 { clocks = <&scpi_dvfs 0>; };
+&cpu1 { clocks = <&scpi_dvfs 0>; };
+&cpu2 { clocks = <&scpi_dvfs 0>; };
+&cpu3 { clocks = <&scpi_dvfs 0>; };
+
+/* Fleet clock policy 2026-12-10: SCP-safe 1200 MHz everywhere. The on-disk
+ * DTBs were patched by hand but the source was not — disable at source so a
+ * rebuild cannot resurrect the 1632 MHz boost. */
+&cpu_boost {
+	status = "disabled";
+};
+
+/* IR remote module removed from the front panel (its signal line is now the
+ * power button above). Disable the decoder so GPIOAO_7 is free for gpio-keys. */
+&ir {
+	status = "disabled";
+};
+
+&gpio_ao {
+	button_ao_pins: button-ao-pins {
+		bias-pull-up;
+
+		mux {
+			function = "gpio_aobus";
+			groups = "GPIOAO_7";
+		};
+	};
+};
