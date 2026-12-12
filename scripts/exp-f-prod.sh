@@ -42,7 +42,7 @@ sleep 1
 if dmesg | grep -q "alarm armed at set time"; then echo MATCH; else echo STOCK-LIVE; fi
 echo 0 > /sys/class/rtc/rtc0/wakealarm
 echo "file rtc-meson-vrtc.c -p" > "$D" 2>/dev/null
-true')
+true' | tail -1)   # tail -1: rtcwake banner pollutes stdout — verdict is the LAST line (fix 22:5x)
 # NOTE 2026-12-12 21:4x: this gate used srcversion — VACUOUS-BLOCKING: neither
 # stock nor patched ko carries a srcversion in .modinfo, so the old
 # `[ -n "$SL" ]` form refused EVERY run (and the empty==empty form in

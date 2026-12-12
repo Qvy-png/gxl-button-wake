@@ -49,7 +49,7 @@ sleep 1
 if dmesg | grep -q "alarm armed at set time"; then echo MATCH; else echo STOCK-LIVE; fi
 echo 0 > /sys/class/rtc/rtc0/wakealarm
 echo "file rtc-meson-vrtc.c -p" > "$D" 2>/dev/null
-true')
+true' | tail -1)   # tail -1: rtcwake prints banner lines to stdout — verdict is the LAST line only
 if [ "$LIVE" = "NODYNDBG" ]; then
     echo "REFUSED: cannot enable dyndbg on $IP — functional live-vrtc probe impossible."
     echo "Only proceed with FORCE=1 if you have independently confirmed the patched ko is LIVE (e.g. serial console dmesg of this boot)."
@@ -74,22 +74,30 @@ echo 0 > /sys/class/rtc/rtc0/wakealarm
 rtcwake -m no -s 2          # FUTURE alarm — survives to suspend elapsed
 sleep 3                      # let it elapse while armed (no IRQ on vrtc to consume)
 journalctl -b --no-pager -u systemd-suspend.service | tail -3
-if systemctl suspend; then
-    sleep 5   # logind returns early; give the freeze time to hit (v1 lesson, 2026-12-12)
-    echo "RESULT: SUSPEND PROCEEDED — BAD: live module is stock (elapsed alarm did NOT abort) — board may now be BRICKED, power cycle needed"
-    exit 2
-else
-    rc=$?
-    sleep 2
-    dmesg | grep "alarm time already passed" | tail -2
-    echo 0 > /sys/class/rtc/rtc0/wakealarm   # clear the stale elapsed alarm!
-    if pgrep -x systemd-sleep >/dev/null 2>&1; then
-        echo "RESULT: AMBIGUOUS — suspend still in flight, watch closely"
-        exit 3
-    fi
-    echo "RESULT: REFUSED (rc=$rc) + stale alarm cleared — PATCH-ACCEPTED"
+# VERDICT LOGIC (rewritten 2026-12-12 22:5x): `systemctl suspend` returns rc=0
+# ASYNCHRONOUSLY (logind D-Bus) even when the kernel later REFUSES the freeze —
+# the old rc-based branch printed a false FAIL while the serial log proved the
+# patched driver returned -EBUSY correctly. Verdict = refusal-marker DELTA in
+# dmesg after giving the freeze time to land.
+BEFORE=$(dmesg | grep -c "alarm time already passed" || true)
+systemctl suspend
+sleep 6                      # logind returns early; freeze/refusal lands async
+AFTER=$(dmesg | grep -c "alarm time already passed" || true)
+echo 0 > /sys/class/rtc/rtc0/wakealarm   # clear the stale elapsed alarm!
+if [ "${AFTER:-0}" -gt "${BEFORE:-0}" ]; then
+    echo "RESULT: REFUSED by patched vrtc (-EBUSY x$((AFTER-BEFORE))) + stale alarm cleared — PATCH-ACCEPTED"
     exit 0
-fi'
+fi
+if pgrep -x systemd-sleep >/dev/null 2>&1; then
+    echo "RESULT: AMBIGUOUS — suspend still in flight, watch closely"
+    exit 3
+fi
+echo "RESULT: SUSPEND PROCEEDED — BAD: no refusal marker; live module may be stock — board may now be BRICKED, power cycle needed"
+exit 2'
 RC=$?
-[ $RC = 0 ] && echo "PASS: patched vrtc live — unattended suspend class re-gated (EXP-F still user-present: it clears wakealarm so the refusal net is inactive)"
+if [ $RC = 0 ]; then
+    echo "PASS: patched vrtc live — unattended suspend class re-gated (EXP-F still user-present: it clears wakealarm so the refusal net is inactive)"
+elif [ $RC = 255 ]; then
+    echo "FAIL: ssh died mid-test — board likely SUSPENDED (refusal did not fire); check serial/power cycle"
+fi
 exit $RC

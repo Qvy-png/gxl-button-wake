@@ -57,7 +57,10 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
-## CURRENT BLOCKER: ALL FOUR boards dark awaiting user power-cycle (2026-12-12 ~16:1x)
+## CURRENT BLOCKER: .197 dark (EXP-F 60s brick, expected class — needs user power cycle;
+   on-disk fully armed, cold boot returns it patched-live). Other 3 boards UP + PATCHED-live
+   (.136 button-armed primary bench; .104/.178 ready). Was: ALL FOUR boards dark awaiting
+   user power-cycle (2026-12-12 ~16:1x)
 **STATUS REVISED 2026-12-12 21:1x:** .178 also now dark (warm-cycled after full bench-#2
 prep — DTB v2 + gates + INITRAMFS-VERIFIED patched vrtc all staged on disk; cold power
 cycle should return it fully armed, see 21:1x tick). All four boards await power cycle.
@@ -637,6 +640,51 @@ NEXT-BOOT CHECKLIST for aml-2:
    --deploy` → deploy-vrtc-patch.sh → reboot → accept-vrtc.sh .197 (serial, functional
    gate) → FORCE=1 exp-f-prod.sh <ip> 60 → EXP-E (now with the exit_reg-per-rung rule);
    EXP-A/B press rounds per docs/exp-runbook.md + docs/button-test-guide.md.
+
+## TICK 2026-12-12 22:4x→23:0x (FLEET RETURNED ~22:31 — user power-cycled all 4; ended
+   with .197 dark again from a LEGITIMATE EXP-F brick; other 3 fully armed):
+   ACCEPTANCE PASSED + EXP-F RUN (DARK verdict) + 2 script bugs fixed.
+   - .197 (serial): deploy-vrtc-patch.sh (fixed) → INITRAMFS-VERIFIED → warm reboot
+     (clean, UART-monitored to login) → first-boot ALL-GREEN with VRTC_LIVE=patched.
+   - **accept-vrtc.sh on .197 = FIRST REAL HW TEST OF PATCHES 0001+0002: PASSED.**
+     Serial proof: `meson-vrtc c81000a8.rtc: alarm time already passed: -2s.` +
+     `dpm_run_callback(): platform_pm_suspend returns -16` → deep suspend REFUSED,
+     logind's s2idle fallback ALSO refused, board survived + PHY re-linked itself.
+     The silent-brick failure mode is now a loud refusal. Unattended suspend class
+     re-gated on all patched-live boards.
+   - BUGS FOUND+FIXED during acceptance: (1) functional-gate variable capture was
+     polluted by rtcwake's stdout banner → strict `!= MATCH` comparison failed on a
+     genuinely-patched board (false STOCK reading); accept-vrtc.sh + exp-f-prod.sh
+     probes now `| tail -1`. (2) accept-vrtc verdict was `systemctl suspend` rc-based
+     — but logind returns rc=0 ASYNC even when the kernel later refuses (first run
+     printed a false FAIL while serial proved -EBUSY). Verdict = refusal-marker
+     DELTA in dmesg after sleep 6; ssh-death (rc 255) mapped to likely-brick hint.
+   - **EXP-F production form (`FORCE=1 exp-f-prod.sh .197 60`): verdict DARK.** Board
+     suspended with the 60s arm-time alarm (0002 marker confirmed by the body's own
+     abort-gate) and did NOT return in 300s; UART echo-dead = truly frozen in suspend
+     (not a resume crash — wired end0 + phy-relink would have restored ssh).
+   - KEY ANALYSIS (reframes the whole flakiness model): with 0001+0002 live, the
+     driver's suspend-time write STILL lands (remaining ~57s > 0 → normal path), so
+     exp-f-prod is behaviorally identical to stock for non-elapsed alarms ⇒ EXP-F
+     DARK proves: a ~57-60s countdown sitting in the alarm reg at suspend entry does
+     not fire, no matter when it was written. Combined with ≤8s firing 2/2: the
+     discriminator is the COUNTDOWN VALUE AT ENTRY (fires ≤~8s, dead ≥~15s) — fits
+     the 22:3x vendor lead (suspend_timeout=6s). H1 (elapsed-window) is real but is
+     only the entry-latency edge case; the primary wall is a BL30-side window/limit
+     (H2/H3 refined). EXP-E ladder (5/8/15/25s + exit_reg>>28 per rung, accept {3,7})
+     on .197 maps the exact boundary — now the critical-path experiment.
+   - Fleet live-vrtc census (functional probe): .104 PATCHED-live, .178 PATCHED-live
+     (both cold boots picked up the fixed initramfs deploys from 20:5x/21:1x — the
+     INITRAMFS-VERIFIED pipeline works end-to-end); .136 was stock-live → deployed
+     (fixed script) + warm reboot clean → PATCHED-live + BUTTON_IRQ armed.
+   - .197 needs one more user power cycle (stuck in EXP-F suspend; on-disk state fully
+     armed — cold boot returns it patched-live, no redeploy needed).
+   - Posting gate status: accept-vrtc PASS achieved; upstream cover letter still
+     blocked on exp-f-prod ON-TIME (not achieved — DARK). Patches 0001+0002 remain
+     locally validated only; do NOT post the "wakes on time" claim yet.
+   NEXT: on .197 return → EXP-E ladder (user-present, exit_reg per rung). EXP-A/B
+   press rounds can run on .136 (patched-live now, button armed, backstop ≤8s
+   trustworthy) — needs user at the bench for the physical GPIOAO_7→GND short.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
