@@ -25,6 +25,10 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - Deep suspend + RTC alarm wake WORKS (8s alarms 2/2; 25s failed once — duration ladder pending)
   — UPDATE 2026-12-12: 240s alarm FAILED to fire on aml-4 too. Working durations so far: only ≤8s.
   Backstop alarms MUST be ≤8s (proven-fire); longer backstops are false security.
+  NEW LEAD 2026-12-12 15:3x (vendor gx_pm.c re-read): debug_reg 0xc81000a8 is a WRITABLE
+  `time_out` knob in the vendor tree (`time_out_store: writel(val, debug_reg)`) — likely the
+  BL30 suspend timeout. Hypothesis: alarms beyond time_out never fire because BL30 aborts or
+  clamps the suspend. EXP-E now tests this (probe debug_reg before/after; settimeout rung).
 - **RuntimeWatchdog does NOT survive deep suspend** (2026-12-12, aml-4 proven + code:
   meson_gxbb_wdt_suspend stops the wdt via SET_SYSTEM_SLEEP_PM_OPS). A board stuck in suspend
   with no working wake source stays dark until PHYSICAL power cycle — on every fleet box.
@@ -70,6 +74,10 @@ aml-1 (.104) = production, read-only.
    `scripts/exp-ab.sh arm0|arm6 [wait<=8]` (full EXP-A/B run incl. HandlePowerKey=ignore,
    ≤8s RTC backstop guard, post-resume forensics to /root/exp-ab.log).
    Artifact: /home/qvy/.hermes/cache/scratch/gxl-wake-test.ko md5 950eb6966bde4780a9c728bd6ba70719.
+=> TICK 2026-12-12 15:3x (all 3 benches still dark; aml-3 UART silent again): vendor
+   gx_pm.c re-read → debug_reg is a WRITABLE time_out knob (see Established facts) —
+   ko rebuilt with writable `debug` attr (new md5 d41dab30c905cba6a28193829a5e1bab),
+   scripts/exp-e.sh ladder tool written. EXP-E hypothesis now testable on first live board.
 
 ## Phase 0 SOLVED (2026-12-12 13:2x)
 Root cause of the gpio-keys EINVAL was NOT the GIC/SPI-64 collision theory:
@@ -130,6 +138,9 @@ NEXT-BOOT CHECKLIST for aml-2:
    EDGE_POL falling, clear STATUS), then repeat B.
 4. EXP-D (after ANY wake): read 0xc810023c>>28 resume-method nibble; cross-check pm.h enum.
 5. EXP-E: RTC duration ladder (5/8/15/25s) with exit_reg reads — may explain the ≤8s ceiling.
+   TOOLING READY 15:3x: `scripts/exp-e.sh probe|<dur_s>|settimeout <v>` (refuses >8s without
+   FORCE=1 — a lost wake costs a user power-cycle; run only in a user-present session).
+   Test ko rebuilt with WRITABLE `debug` attr (time_out hypothesis): md5 d41dab30c905cba6a28193829a5e1bab.
 
 ## Phase 1 (superseded notes)
 - RE MATERIALS located 2026-12-12: mainline driver pattern = drivers/irqchip/irq-meson-gpio.c

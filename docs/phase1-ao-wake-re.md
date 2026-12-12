@@ -117,6 +117,9 @@ Amlogic S905X/L GPIO User Guide rev 0.1 (public PDF, ieiao.github.io mirror):
   resume-method value; cross-check against pm.h enum. Also `dmesg` for BL30 lines.
 - **EXP-E (duration ladder, independent)**: the 8 s-only RTC alarm ceiling — with
   exit_reg reads after each attempt; may reveal BL30 timer semantics (debug_reg=VRTC).
+  UPDATE 2026-12-12: gx_pm.c also defines `time_out_store: writel(val, debug_reg)` —
+  debug_reg is a writable BL30 suspend timeout, prime suspect for the ≤8 s ceiling.
+  Probe its value before/after suspend attempts (scripts/exp-e.sh).
 
 Upstream shape (later): the honest mainline design = DT syscon node for the AO wake block
 + small driver that (a) arms channel via regmap, (b) registers a pm_notifier that issues

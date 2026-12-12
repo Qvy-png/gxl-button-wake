@@ -126,11 +126,29 @@ static ssize_t exit_show(struct kobject *k, struct kobj_attribute *a, char *buf)
 }
 static struct kobj_attribute exit_attr = __ATTR_RO(exit);
 
+/*
+ * debug_reg (0xc81000a8) is NOT just a readback: the vendor gx_pm.c exposes it
+ * as a WRITABLE `time_out` sysfs knob (writel(time_out, debug_reg)) — the BL30
+ * suspend timeout. Prime suspect for the fleet's "<=8s alarms fire, longer
+ * don't" ceiling. Read AND write it in EXP-E.
+ */
 static ssize_t debug_show(struct kobject *k, struct kobj_attribute *a, char *buf)
 {
 	return sysfs_emit(buf, "0x%08x\n", readl(ao_ctrl + AO_DEBUG_OFF));
 }
-static struct kobj_attribute debug_attr = __ATTR_RO(debug);
+static ssize_t debug_store(struct kobject *k, struct kobj_attribute *a,
+			   const char *buf, size_t len)
+{
+	unsigned long val;
+
+	if (kstrtoul(buf, 0, &val))
+		return -EINVAL;
+	writel(val, ao_ctrl + AO_DEBUG_OFF);
+	pr_info("debug_reg(time_out?) <= 0x%08lx readback 0x%08x\n", val,
+		readl(ao_ctrl + AO_DEBUG_OFF));
+	return len;
+}
+static struct kobj_attribute debug_attr = __ATTR(debug, 0600, debug_show, debug_store);
 
 /* ---- EXP-C: raw AO-intc peek/poke (dmesg output) ---- */
 

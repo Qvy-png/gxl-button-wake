@@ -1,0 +1,74 @@
+#!/bin/sh
+# EXP-E: RTC alarm duration ladder + BL30 suspend-timeout hypothesis.
+# (run as root ON the board; requires gxl-wake-test.ko loaded)
+#
+# Fleet data so far: 8s alarms fire (2/2); 15/25/240s FAILED to wake.
+# NEW LEAD (2026-12-12, vendor gx_pm.c): debug_reg 0xc81000a8 is a WRITABLE
+# `time_out` knob in the vendor tree (suspend_reason_show reads SCPI reason;
+# time_out_store does writel(val, debug_reg)). Hypothesis: BL30 aborts/clamps
+# the suspend after its time_out, so alarms beyond it never fire.
+#
+# Usage:
+#   exp-e.sh probe              # no suspend: dump debug/exit regs + alarm state
+#   exp-e.sh <duration_s>       # one rung: arm RTC +$d, suspend, forensics
+#   exp-e.sh settimeout <val>   # write debug_reg (hex/dec), print readback
+#
+# SAFETY: durations >8s have a REAL chance of a lost wake -> board stays dark
+# until PHYSICAL power cycle (no board-side net: wdt dies in suspend, proven).
+# This script REFUSES >8 unless FORCE=1 is set, and must only be run while the
+# user is present to power-cycle (piggyback on the EXP-A press-window session).
+set -e
+
+MODE=$1
+D=${2:-8}
+LOG=/root/exp-e.log
+exec >>"$LOG" 2>&1
+echo "=== $(date -Is) START mode=$MODE d=$D FORCE=${FORCE:-0}"
+
+lsmod | grep -q gxl_wake_test || { echo "FATAL: gxl-wake-test.ko not loaded"; exit 1; }
+
+case "$MODE" in
+probe)
+    echo "debug_reg = $(cat /sys/kernel/gxl_wake/debug)"
+    echo "exit_reg  = $(cat /sys/kernel/gxl_wake/exit)"
+    echo "wakealarm = $(cat /sys/class/rtc/rtc0/wakealarm 2>/dev/null)"
+    echo "pm_wakeup = $(cat /sys/power/pm_wakeup 2>/dev/null)"
+    echo "=== DONE probe"
+    exit 0
+    ;;
+settimeout)
+    echo "$D" > /sys/kernel/gxl_wake/debug
+    echo "debug_reg now $(cat /sys/kernel/gxl_wake/debug)"
+    echo "=== DONE settimeout"
+    exit 0
+    ;;
+esac
+
+if [ "$D" -gt 8 ] && [ "${FORCE:-0}" != 1 ]; then
+    echo "REFUSED: d=${D}s >8s risks a lost wake (needs user present to power-cycle)."
+    echo "Re-run with FORCE=1 only when the user has confirmed they can power-cycle."
+    exit 1
+fi
+
+BOOT_BEFORE=$(cat /proc/sys/kernel/random/boot_id)
+echo "debug_reg before: $(cat /sys/kernel/gxl_wake/debug)"
+echo "exit_reg before:  $(cat /sys/kernel/gxl_wake/exit)"
+
+# arm RTC alarm at +D seconds
+echo 0 > /sys/class/rtc/rtc0/wakealarm
+echo "+$D" > /sys/class/rtc/rtc0/wakealarm
+echo "wakealarm armed: $(cat /sys/class/rtc/rtc0/wakealarm)"
+
+T0=$(date +%s)
+systemctl suspend
+T1=$(date +%s)
+
+echo "=== $(date -Is) RESUMED after $((T1-T0))s (requested ${D}s)"
+echo "debug_reg after: $(cat /sys/kernel/gxl_wake/debug)"
+echo "exit_reg after:  $(cat /sys/kernel/gxl_wake/exit)"
+BOOT_AFTER=$(cat /proc/sys/kernel/random/boot_id)
+[ "$BOOT_AFTER" = "$BOOT_BEFORE" ] && echo "verdict: RESUMED (same boot_id)" \
+    || echo "verdict: REBOOTED mid-test (boot_id changed) — check pstore"
+echo "dmesg tail:"
+dmesg | grep -iE "gxl_wake|bl30|resume|suspend|rtc" | tail -25
+echo "=== DONE d=$D"
