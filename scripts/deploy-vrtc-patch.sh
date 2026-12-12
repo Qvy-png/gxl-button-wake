@@ -44,5 +44,12 @@ echo "deploy done: $IP (ko md5 $MD5)"
 # ACCEPTANCE TEST (run manually after boot; safe ONLY because the patch makes
 # it refuse, if the patch were dead this bricks the board — serial board first):
 #   rtcwake -m no -s 2; sleep 3; systemctl suspend
-#   -> patched: suspend FAILS, dmesg shows "alarm time already passed"
+#   -> patched: suspend FAILS (logind rc!=0), dmesg shows "alarm time already passed"
+#   -> THEN CLEAR THE STALE ALARM or every later suspend stays refused:
+#      echo 0 > /sys/class/rtc/rtc0/wakealarm
 #   -> verify variant live: md5sum /usr/lib/modules/$(uname -r)/kernel/drivers/rtc/rtc-meson-vrtc.ko
+#
+# NOTE: the patch protects ONLY suspends that carry a software alarm (the
+# refusal is inside `if (vrtc->alarm_time)`). EXP-F pre-writes the HW register
+# with wakealarm cleared => alarm_time==0 => NOT covered by the refusal net;
+# EXP-F remains a user-present test by doctrine.

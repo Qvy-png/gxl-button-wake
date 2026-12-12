@@ -214,6 +214,23 @@ NEXT-BOOT CHECKLIST for aml-2:
    (1) EXP-F 60s run on aml-3, (2) EXP-E ladder with `echo 'file rtc-meson-vrtc.c +p'`
    dynamic-debug on.
 
+## TICK 2026-12-12 17:5x (all 4 boards still dark; aml-3 UART ttyUSB0 + ttyACM0 re-probed
+   SILENT — no power cycle yet): board-independent — EXP SCRIPT AUDIT + HARDENING.
+   Verified the patched-vrtc ↔ EXP-F interaction against driver source: the -EBUSY
+   refusal sits INSIDE `if (vrtc->alarm_time)`, so EXP-F (wakealarm cleared →
+   alarm_time==0) is NOT refused — compatible, but also NOT protected by the refusal
+   net (EXP-F stays user-present class; documented in deploy-vrtc-patch.sh header).
+   FOUND+FIXED false-RESUMED hazard: all 3 exp scripts treated `systemctl suspend`
+   returning as proof of resume — with the patched ko a REFUSED suspend returns
+   instantly and would log a bogus verdict; worse, an elapsed backstop alarm left
+   armed silently blocks every later suspend. Scripts now branch on logind rc:
+   refusal → explicit "SUSPEND REFUSED" log + `echo 0 > wakealarm` cleanup + exit 2
+   (exp-f refusal flagged unexpected). Acceptance recipe gained the stale-alarm
+   cleanup step. All scripts sh/bash -n clean.
+   NEXT when a board returns: (0) deploy+accept vrtc patch (aml-3 serial first),
+   (1) EXP-F 60s run on aml-3, (2) EXP-E ladder with `echo 'file rtc-meson-vrtc.c +p'`
+   dynamic-debug on.
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?

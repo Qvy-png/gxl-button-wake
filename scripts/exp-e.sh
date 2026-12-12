@@ -63,7 +63,14 @@ echo "+$D" > /sys/class/rtc/rtc0/wakealarm
 echo "wakealarm armed: $(cat /sys/class/rtc/rtc0/wakealarm)"
 
 T0=$(date +%s)
-systemctl suspend
+if ! systemctl suspend; then
+    # patched-vrtc refusal path: elapsed alarm aborts suspend instead of
+    # bricking. Clear the stale alarm or every later suspend stays refused.
+    echo "=== $(date -Is) SUSPEND REFUSED (elapsed-alarm refusal? check dmesg)"
+    echo 0 > /sys/class/rtc/rtc0/wakealarm 2>/dev/null || true
+    echo "=== DONE refused d=$D"
+    exit 2
+fi
 T1=$(date +%s)
 
 echo "=== $(date -Is) RESUMED after $((T1-T0))s (requested ${D}s)"

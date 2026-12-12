@@ -44,7 +44,15 @@ echo "alarm reg pre-written: wrote ${D}s, readback ${RB}"
 
 BOOT_BEFORE=$(cat /proc/sys/kernel/random/boot_id)
 T0=$(date +%s)
-systemctl suspend
+if ! systemctl suspend; then
+    # EXP-F clears wakealarm first, so alarm_time==0 and even the patched
+    # driver must NOT refuse here — a refusal means something else holds
+    # a stale software alarm (e.g. a previous test left one elapsed).
+    echo "=== $(date -Is) SUSPEND REFUSED — unexpected with wakealarm=0;"
+    echo "    check 'cat /sys/class/rtc/rtc0/wakealarm' + dmesg for who armed it."
+    echo "=== DONE refused d=$D"
+    exit 2
+fi
 T1=$(date +%s)
 
 echo "=== $(date -Is) RESUMED after $((T1-T0))s (pre-wrote ${D}s)"

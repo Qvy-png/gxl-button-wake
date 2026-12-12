@@ -48,7 +48,16 @@ echo "+$WAIT" > /sys/class/rtc/rtc0/wakealarm 2>/dev/null \
 echo "wakealarm: $(cat /sys/class/rtc/rtc0/wakealarm 2>/dev/null)"
 
 echo "suspending $(date -Is)"
-systemctl suspend
+if ! systemctl suspend; then
+    # With the patched vrtc ko an elapsed backstop alarm REFUSES the suspend
+    # (that is the safety net working, not a bug). The button test is invalid.
+    echo "=== $(date -Is) SUSPEND REFUSED by logind — backstop alarm likely"
+    echo "    elapsed during suspend entry (patched-vrtc refusal = H1 caught)."
+    echo "    Button test INVALID — re-run."
+    echo 0 > /sys/class/rtc/rtc0/wakealarm 2>/dev/null || true
+    echo "=== DONE (refused)"
+    exit 2
+fi
 # resumed (or alarm woke us)
 echo "=== $(date -Is) RESUMED boot_id=$(cat /proc/sys/kernel/random/boot_id)"
 echo "exit after: $(cat /sys/kernel/gxl_wake/exit)"
