@@ -1,0 +1,66 @@
+# aml-3 production deploy runbook (final acceptance gate)
+
+Preconditions (all must be green BEFORE this runs):
+- EXP-A/B/C verdict picked the wake-arming path (naked BL30 AO watch / SMC ko / AO-intc contingency).
+- EXP-F + accept-vrtc passed: patched rtc-meson-vrtc (0001+0002, md5 985e62b9) proven on serial.
+- User present for the hardware step and at least one supervised suspend.
+
+aml-3 = .197 (rouge-c). UART on ttyUSB0 (console=ttyAML0). Headless mode: labwc
+currently disabled — restore only if the user wants the desktop back
+(`systemctl enable --now labwc`). Idle 42 °C verified.
+
+## 1. Hardware (user)
+Per docs/button-test-guide.md: desolder the TSOP module from the front panel,
+solder a momentary button between the OUT pad (= GPIOAO_7, pin 1) and GND
+(pin 2). NEVER VCC (pin 3) — 5 V backfeed kills the pin domain.
+Internal pull-up comes from the DTB (`bias-pull-up` on GPIOAO_7), no external resistor.
+
+## 2. Software stack on aml-3 (order matters)
+1. `scripts/first-boot.sh 192.168.1.197` — battery check after power-on
+   (gpio-keys bind, irq 32 armed, rtc0 live, DTB md5, phy-relink hook, AllowSuspend).
+2. vrtc safety ko ON-DISK (persist across reboots):
+   `scripts/deploy-vrtc-patch.sh 192.168.1.197` (stages to
+   /usr/lib/modules/$(uname -r)/kernel/drivers/rtc/ over the stock module,
+   md5-verified, .orig backup; reboot; verify `modinfo rtc_meson_vrtc | grep 985e62b9`
+   is NOT how you verify — check `dmesg | grep 'alarm armed at set time'` after an
+   `rtcwake -m no -s 60`).
+3. Wake driver (ONLY after EXP verdict):
+   - EXP-A passes (BL30 watches AO GPIO unconditionally): no ko needed at all —
+     gpio-keys + wakeup-source DTB already on disk is the whole stack.
+   - EXP-B passes: fold `dt/ao-wake-snippet.dtsi` into the board DTS (rouge tree
+     archive dt/ + repo dt/ — BOTH, they are synced as of 2026-12-12 19:4x),
+     rebuild DTB (`make ARCH=arm64 CROSS_COMPILE= amlogic/meson-gxlx2-s905w-q96x-rouge.dtb`
+     in the rouge worktree), deploy to /usr/lib/linux-image-*/amlogic/ AND
+     /boot/dtb*/amlogic/, install artifacts/gxl-ao-wake.ko (md5 52dcef9c)
+     into /usr/lib/modules/$(uname -r)/extra/ + depmod.
+4. `apt-mark hold linux-image-edge-meson64 linux-dtb-edge-meson64` — ALREADY SET
+   on rouge-c (2026-12-10 clobber recovery); re-verify, an apt upgrade re-ships
+   stock DTBs and re-enables the 1632 boost → hard hang.
+5. Verify DTB on disk still has `/cpu-boost status = disabled`
+   (`fdtget /usr/lib/linux-image-*/amlogic/meson-gxlx2-s905w-q96x-rouge.dtb /cpu-boost status`).
+
+## 3. Acceptance test (user presses the real button)
+```
+login as user over ssh → rtcwake -m no -s 300   # long alarm = backstop only if 0002 ko live
+systemctl suspend
+```
+- Press button within a few minutes → box must come back: ping, `journalctl -b`
+  shows resume, phy-relink hook re-linked end0 (`.197` reachable), dmesg shows
+  the ao-wake resume line (method 6) or gpio-keys event.
+- If 0002 ko live and alarm backstop needed: ≤8 s alarms are the ONLY proven
+  duration without 0002; with 0002 the arm-time write makes long alarms real
+  (EXP-F production run confirms).
+- Repeat 3× for confidence (alarm flakiness was INTERMITTENT — single pass proves little).
+
+## 4. Rollback points
+- Every file overwritten has .orig/.bak alongside (deploy scripts enforce).
+- u-boot manual boot always available via UART (console=ttyAML0 recipe in
+  amlogic-tvbox-bringup skill) — aml-3 has the serial tap, it can never be
+  permanently bricked by this stack.
+- Worst case software regression: boot the SD reference image, re-run
+  scripts/provision-rouge.sh path from the fleet tree.
+
+## 5. Post-acceptance cleanup
+- Remove test kos (gxl-wake-test) and any /etc/modprobe.d blacklists staged during EXPs.
+- Re-enable labwc only if user asks.
+- Commit final DTS + ko config to repo, tag `v1.0-button-wake`.

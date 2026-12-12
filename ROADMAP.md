@@ -375,6 +375,35 @@ NEXT-BOOT CHECKLIST for aml-2:
    `rtcwake -m no -s 60` with 0002 ko live) → EXP-E ladder; EXP-A/B press
    rounds per docs/exp-runbook.md + docs/button-test-guide.md.
 
+## TICK 2026-12-12 19:4x→20:0x (all 4 boards dark — ping sweep + aml-3 UART ttyUSB0
+   re-probed SILENT, no power cycle): board-independent — SOURCE-DRIFT FIX + FINAL RUNBOOK.
+   - HAZARD FOUND: the rouge Armbian tree DTS
+     (patch/kernel/archive/meson64-7.2/dt/meson-gxlx2-s905w-q96x-rouge.dts) was 3
+     generations behind the repo dt/ source of truth: NO gpio-keys button, still
+     `/delete-property/ clocks` (DVFS-broken), and NO cpu-boost disable at source
+     → any image rebuild from that tree would ship a 1632-boost (darkness cause),
+     DVFS-broken, button-less DTB. The 13:33 button DTB had been built by copying
+     repo dt/ DTS straight into the worktree, bypassing the archive — which is why
+     the deployed boards were right but the tree was silently stale.
+     FIX: archive DTS synced to repo dt/ (backup .pre-button-sync.bak kept);
+     worktree copy verified already-matching; recompiled in worktree — compiles
+     clean, DTB phandle-normalized-diff EQUIV to the deployed artifact
+     (gpio-keys ✓, cpu-boost disabled ✓, zero delete-property, scpi_dvfs ✓).
+     Rule now true at all four locations: repo dt/ == rouge archive == worktree == on-board.
+   - NEW docs/aml3-production-deploy-runbook.md — the final acceptance gate as an
+     executable checklist: hardware (TSOP→momentary button, OUT-pad→GND, never VCC),
+     ordered software stack (first-boot battery → vrtc-patched ko on-disk →
+     wake path per EXP verdict: EXP-A pass = NOTHING MORE NEEDED (DTB-only stack),
+     EXP-B pass = ao-wake-snippet fold-in + gxl-ao-wake ko), apt-mark hold +
+     cpu-boost re-verify guards, 3× press acceptance protocol, rollback points
+     (UART manual-boot always available on aml-3), post-acceptance cleanup.
+   Kit md5 ledger unchanged (gxl-wake-test b56b4cb2, rtc-meson-vrtc-patched
+   985e62b9, gxl-ao-wake 52dcef9c — artifacts/ re-verified against ledger this tick).
+   NEXT when a board returns: `scripts/first-boot.sh <ip> --deploy` →
+   accept-vrtc.sh on .197 (serial) → EXP-F 60s (production form: plain
+   `rtcwake -m no -s 60` with 0002 ko live) → EXP-E ladder; EXP-A/B press
+   rounds per docs/exp-runbook.md + docs/button-test-guide.md.
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?
