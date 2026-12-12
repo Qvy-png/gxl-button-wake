@@ -322,12 +322,34 @@ NEXT-BOOT CHECKLIST for aml-2:
      (strings: "alarm armed at set time" + "alarm time already passed"),
      md5 985e62b99b6b2f35a1366766bb45ab45 (supersedes e544347f; accept-vrtc.sh
      + first-boot.sh ledgers updated). artifacts/ refreshed.
-   - Kit md5 ledger NOW: gxl-wake-test 1421cff3, rtc-meson-vrtc-patched
+   - Kit md5 ledger NOW: gxl-wake-test b56b4cb2 (rebuilt 19:2x — full
+    vendor resume-nibble map incl. AUTO(7); see tick below),
+    rtc-meson-vrtc-patched
      985e62b9, gxl-ao-wake 52dcef9c.
    NEXT when a board returns: unchanged chain — `scripts/first-boot.sh <ip>
    --deploy` → accept-vrtc.sh on .197 (serial) → EXP-F 60s (now ALSO testable
    in production form: plain `rtcwake -m no -s 60` with the 0002 ko live) →
    EXP-E ladder.
+
+## TICK 2026-12-12 19:2x (all 4 boards dark; aml-3 UART ttyUSB0 re-probed SILENT —
+   no power cycle): board-independent — KIT GAP CLOSED from the 18:5x vendor RE.
+   - `gxl-wake-test.c` reason_name() carried only a 5-value subset — an AUTO(7)
+     alarm wake (the headline Finding-2 risk: vendor may report 7, not 3) would
+     have logged as "other" and could mis-verdict EXP-D/E/F. Replaced with the
+     FULL vendor pm.h nibble map 0..10 (UNDEFINED/CHARGING/REMOTE/RTC/BT/WIFI/
+     POWER_KEY/AUTO(time_out)/CEC/REMOTE_CUS/ETH_PHY) + comment stating the
+     verdict rule {3,7}=alarm, 6=button. Also fixed the known cosmetic %ld→%lu
+     on res.a0/a1 (was deliberately left at 18:4x only to avoid a rebuild;
+     rebuild was needed anyway).
+   - ko REBUILT via build-ko.sh (BTF guard passed, vermagic 7.2.15-edge-meson64 ✓,
+     new strings binary-verified): md5 b56b4cb25ffc24668deca3df10f0f69e
+     (supersedes 1421cff3; first-boot.sh ledger + artifacts/ updated;
+     deploy-test-ko.sh computes md5 dynamically — no change needed).
+   - Push status verified: forgejo/master == HEAD (dual-fans to GitHub).
+   NEXT when a board returns: unchanged chain — `scripts/first-boot.sh <ip>
+   --deploy` → accept-vrtc.sh on .197 (serial) → EXP-F 60s (production form:
+   plain `rtcwake -m no -s 60` with 0002 ko live) → EXP-E ladder; EXP-D
+   verdict now self-labeling via ko dmesg line.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)

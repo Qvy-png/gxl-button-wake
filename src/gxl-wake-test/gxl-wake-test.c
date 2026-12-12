@@ -44,14 +44,24 @@
 #define AO_INTC_PHYS		0xc81009880	/* INFERRED — EXP-C */
 #define AO_INTC_SIZE		0x40
 
-/* vendor amlogic/pm.h resume-reason enum (subset we care about) */
+/* vendor amlogic/pm.h resume-reason enum — full nibble map
+ * (docs/vendor-vrtc-alarm-re.md Finding 2). NOTE: an RTC-alarm wake may
+ * report AUTO(7) rather than RTC(3): EXP-D verdict accepts {3,7} as
+ * alarm-wake, 6 as button-wake.
+ */
 static const char *reason_name(u32 r)
 {
 	switch (r) {
+	case 0:  return "UNDEFINED";
+	case 1:  return "CHARGING";
 	case 2:  return "REMOTE";
 	case 3:  return "RTC";
+	case 4:  return "BT";
+	case 5:  return "WIFI";
 	case 6:  return "POWER_KEY";
+	case 7:  return "AUTO(time_out)";
 	case 8:  return "CEC";
+	case 9:  return "REMOTE_CUS";
 	case 10: return "ETH_PHY";
 	default: return "other";
 	}
@@ -83,7 +93,7 @@ static void issue_arm(unsigned long reason)
 	struct arm_smccc_res res;
 
 	arm_smccc_smc(AML_SMC_SUSPEND_REASON, reason, 0, 0, 0, 0, 0, 0, &res);
-	pr_info("smc %x(%lu=%s) -> a0=%ld a1=%ld (0=accepted)\n",
+	pr_info("smc %x(%lu=%s) -> a0=%lu a1=%lu (0=accepted)\n",
 		AML_SMC_SUSPEND_REASON, reason, reason_name(reason),
 		res.a0, res.a1);
 }
