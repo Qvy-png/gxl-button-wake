@@ -281,6 +281,22 @@ NEXT-BOOT CHECKLIST for aml-2:
    NEXT when a board returns: unchanged — `scripts/first-boot.sh <ip> --deploy` →
    accept-vrtc.sh on .197 (serial) → EXP-F 60s → EXP-E ladder.
 
+## TICK 2026-12-12 18:4x (all 4 boards dark; aml-3 UART ttyUSB0 re-probed SILENT —
+   no power cycle yet): board-independent — SCRIPT↔KO INTEGRATION AUDIT + USER GUIDE.
+   - Verified every exp script's sysfs usage against gxl-wake-test.c source: kobject
+     `/sys/kernel/gxl_wake` (under kernel_kobj ✓), attrs arm(WO,reason)/disarm(WO)/
+     exit(RO)/debug(0600 RW)/ao_peek/ao_poke/ao_arm — all paths+semantics match
+     exp-ab/e/f.sh. Cosmetic-only finding: gxl-wake-test issue_arm still prints
+     res.a0 with %ld (fixed in gxl-ao-wake only) — NOT rebuilt: artifact md5 ledger
+     keys on the verified 1421cff3 build; zero functional impact.
+   - NEW `docs/button-test-guide.md` — user-facing physical instructions for EXP-A/B
+     rounds: TSOP pinout (OUT=GPIOAO_7 pin1, GND pin2, NEVER VCC pin3), one-tap
+     OUT→GND gesture, session ping protocol ("SUSPEND IN 10s" → "SUSPEND NOW"),
+     final hardware = momentary button OUT-pad→GND replacing the TSOP.
+   NEXT when a board returns: unchanged — `scripts/first-boot.sh <ip> --deploy` →
+   accept-vrtc.sh on .197 (serial) → EXP-F 60s → EXP-E ladder; EXP-A/B press rounds
+   per docs/exp-runbook.md + docs/button-test-guide.md.
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?

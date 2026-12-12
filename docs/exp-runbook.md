@@ -21,6 +21,7 @@ so the user's jumper press on GPIOAO_7→GND must land within ~5 s of suspend en
 Message the user FIRST: "power cycle aml-2, then be ready to short GPIOAO_7→GND
 within 5 s of my 'suspending now' ping; the 8 s alarm returns the box either way."
 A lost wake costs only the 8 s alarm return — never leave the window unbackstopped.
+Physical how-to for the user (pinout, gesture, safety): `docs/button-test-guide.md`.
 
 ## 2. EXP-A (naked suspend, no SMC) — does BL30 watch AO GPIO unconditionally?
 `scripts/deploy-test-ko.sh <ip>` then on-board: `sh /root/exp-ab.sh 0 8`
