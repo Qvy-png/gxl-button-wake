@@ -3,14 +3,20 @@
 Goal: physical button (GPIOAO_7, the old IR line) wakes an Amlogic GXLX2 box from deep suspend.
 User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (button only).
 
-## Board roles
+## Board roles (updated 2026-12-12 — user cannot power-cycle aml-3 today)
 - **aml-2 (.136) = PRIMARY TEST BENCH** — awake, button DTB active (boot default fixed:
   was `default ge2d` pointing at stale /boot/ge2d-test.dtb — GE2D-loop leftover; now `l0`).
   Free to reboot/experiment. NO production duty.
-- aml-3 (.197) = final target — ASLEEP since failed 25s alarm, needs power cycle #6 (user).
-  UART on ttyUSB0. Button DTB deployed, AllowSuspend fixed in sleep.conf.d.
-- aml-1 (.104) = production HA panel — READ-ONLY reference (never experiment).
-- aml-4 (.178) = reference board (awake, same kernel; not the rouge DTB family).
+- **aml-4 (.178) = SECOND BENCH** — awake, fleet DTB (6.18 kernel), phy-relink hook deployed,
+  AllowSuspend=yes. NO serial tap — safety net = systemd RuntimeWatchdog=1min, but this is
+  UNVERIFIED across suspend: FIRST aml-4 suspend experiment must be the wdt-survives-suspend
+  check (suspend, no wake source, expect wdt reset + return ≤3min). If it does not return,
+  aml-4 is unsafe for suspend experiments — mark and stop. Never install untested modules here.
+- aml-3 (.197) = final target — **SHELVED until user can power-cycle** (asleep since failed
+  25s alarm; button DTB + AllowSuspend fix already deployed; UART on ttyUSB0). Ping-check
+  opportunistically only.
+- aml-1 (.104) = production HA panel — READ-ONLY reference (no serial + no power-cycle
+  available = never experiment; user's never-lock-yourself-out rule).
 
 ## Established facts (do not re-derive)
 - Deep suspend + RTC alarm wake WORKS (8s alarms 2/2; 25s failed once — duration ladder pending)
