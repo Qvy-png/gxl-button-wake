@@ -1,0 +1,123 @@
+# RTC alarm-wake flakiness — root-cause analysis (2026-12-12, board-independent tick)
+
+The fleet's blocking mystery: RTC alarm wake is **intermittent** — it survived
+8 s alarms on aml-3 (2/2) but failed at 15 s (aml-3), 240 s (aml-4) and even
+8 s (aml-1, EXP-D 16:06). No board-side safety net exists (RuntimeWatchdog
+dies across suspend — proven). This doc is the code-level RE; experiments
+that discriminate the hypotheses are EXP-E (existing) and EXP-F (new).
+
+## Fact 1 — the mainline driver programs the hardware alarm ONLY at suspend-noirq
+
+`drivers/rtc/rtc-meson-vrtc.c` (unchanged from 5.2 through 7.4-rc5, verified
+identical in three local trees incl. the fleet's base):
+
+- `meson_vrtc_set_alarm()` — called by `rtcwake`/wakealarm sysfs — **only
+  stores `vrtc->alarm_time` in software**. No hardware write, no IRQ.
+- `meson_vrtc_alarm_irq_enable()` — only sets a software flag.
+- The **hardware write happens in `meson_vrtc_suspend()`** (suspend_noirq
+  phase, i.e. after userspace freeze and all device suspends):
+  ```c
+  alarm_secs = vrtc->alarm_time - local_time;
+  if (alarm_secs > 0)
+      meson_vrtc_set_wakeup_time(vrtc, alarm_secs);   /* relative countdown */
+  else
+      dev_err(dev, "alarm time already passed: %lds.\n", alarm_secs);
+      /* ...and the suspend PROCEEDS with no alarm programmed */
+  ```
+- The driver **never requests an IRQ** — so an elapsed alarm cannot abort the
+  suspend via the wakeup-source machinery either. Silent forever-sleep.
+
+### Consequence (Hypothesis H1 — proven failure mode, code-level)
+The alarm window is consumed by **suspend entry latency**, not just by the
+requested duration. `rtcwake -m no -s 8 && systemctl suspend` gives the
+system at most 8 s to freeze userspace + suspend all devices on a 1 GB box
+with zram; if entry takes ≥ 8 s, `alarm_secs <= 0`, the driver prints an
+error into a dmesg nobody will read until the power cycle, and suspends
+**with no wake source at all**. This exactly matches aml-1's EXP-D failure
+(busy bench, ha-panel services just stopped, 1 GB RAM) and can match
+aml-3's 15 s failure. It does **not** explain aml-4's 240 s failure unless
+suspend entry took > 240 s (unlikely).
+
+Secondary variant (H4): `alarm_secs` is computed from CLOCK_REALTIME at
+noirq time — a chrony/NTP step between arming and suspend entry skews it
+(armed on a box whose RTC reset to 1970 and got stepped: alarm lands in the
+"past"). Fleet boxes have no RTC battery — wall clock is meaningless until
+NTP settles, so early-boot suspend tests are extra-exposed.
+
+## Fact 2 — the vendor "time_out" knob IS the same VRTC alarm register
+
+ROADMAP's EXP-E lead said `debug_reg 0xc81000a8` is "a writable time_out
+knob — likely the BL30 suspend timeout". Address identity now proven:
+
+- Vendor `amlogic, pm` DT node (gx_pm.c, deadpool 4.9 + gxlx2_p291 vendor
+  DTS found on the web): `reg = <0x0 0xc81000a8 0x4  0x0 0xc810023c 0x4>` —
+  debug_reg = **0xc81000a8**, exit_reg = 0xc810023c.
+- Armbian fleet patch `meson-gx-dts-add-support-for-GX-PM-and-VRTC.patch`:
+  `vrtc: rtc@a8 { reg = <0x0 0x000a8 0x4> }` inside the AO-ctrl bus
+  (base 0xc8100000) → VRTC alarm register = **0xc81000a8**. Same register.
+- Mainline `meson-g12-common.dtsi` has the identical pattern (`vrtc: rtc@a8`).
+- Vendor gx_pm.c probe (gcsuri 4.9 snapshot) even does `writel(0x0, debug_reg)`
+  at init — clearing the alarm countdown.
+
+So the vendor "time_out" is not a separate BL30 clamp — it is the **same
+single countdown register** the kernel RTC alarm uses. The vendor Android
+flow writes it before suspend; the mainline flow writes it at suspend-noirq.
+Whoever writes last before BL30 latches wins.
+
+### Consequence (Hypothesis H2 — BL30 interaction)
+If BL30's SYSTEM_SUSPEND handler reads/clears/reprograms 0xc81000a8 during
+suspend entry (after the kernel's noirq write), the kernel's alarm is
+clobbered → wake never fires, at ANY duration. Intermittency would then be
+a race between the noirq write and BL30 entry. This is the only remaining
+candidate that explains aml-4's 240 s failure. Untestable without a board;
+EXP-F discriminates it.
+
+### Hypothesis H3 — per-board VRTC tick gating
+The countdown needs the RTC tick to survive suspend on the standby rail.
+aml-3 woke 2/2 at 8 s but aml-1 failed at 8 s — could be per-board silicon/
+strap variance rather than timing. Discriminated by EXP-F on multiple boards.
+
+## Experiment queue update
+
+**EXP-F (NEW, highest value — one suspend per run):** pre-write the alarm
+countdown via the test ko's writable `debug` attr (same register, written
+from userspace BEFORE the freeze), clear any vrtc alarm so the driver's
+suspend path skips its write, then `systemctl suspend`:
+```
+echo 0 > /sys/class/rtc/rtc0/wakealarm      # vrtc alarm_time = 0 → noirq write skipped
+echo 60 > /sys/kernel/gxl_wake/debug       # HW countdown = 60 s, written pre-freeze
+cat /sys/kernel/gxl_wake/debug             # readback proves write stuck
+systemctl suspend                           # wake at ~60 s?
+```
+- Wakes at ~N s ⇒ H1/H4 confirmed (the write-at-suspend window is the bug);
+  the pre-write recipe becomes our standard backstop for ALL suspend
+  experiments (no elapsed-window: register armed before freeze starts).
+- Stays dark ⇒ H2/H3 confirmed (BL30 clobber or dead tick) — EXP-E's
+  dynamic-debug readout then tells whether the kernel even wrote its value.
+Note: after a successful wake, `meson_vrtc_resume()` writes 0 to the
+register — readback after resume always shows 0; the wake timing IS the
+measurement.
+
+**EXP-E (revised):** add `echo 'file rtc-meson-vrtc.c +p' >
+/sys/kernel/debug/dynamic_debug/control` before each rung — the printed
+`alarm_secs` value directly confirms/denies H1 per attempt (≤0 + "already
+passed" error in dmesg = H1).
+
+## Safety fix (drafted, not yet posted)
+
+`patches/0001-rtc-meson-vrtc-abort-suspend-on-elapsed-alarm.patch` —
+makes `meson_vrtc_suspend()` return `-EBUSY` when the alarm has already
+elapsed, converting the silent brick into a refused suspend. Upstreamable
+as-is (driver unchanged since the Fixes: commit; no Armbian patch touches
+it — verified against meson64-7.2 archive). Posting awaits user decision
+(same policy as the GE2D/HDMI series).
+
+## Doctrine until resolved
+
+- **No unattended suspend on any fleet board** (already ROADMAP doctrine —
+  now with a mechanism: even the ≤8 s recipe can silently brick).
+- When user-present: run EXP-F first (single 60 s pre-write run on aml-3,
+  the only board with serial), then EXP-E ladder with dynamic-debug on.
+- If EXP-F validates, all future suspend tests use the pre-write backstop
+  with generous N (60–120 s) instead of rtcwake — the elapsed-window
+  disappears because the register is armed before the freeze.

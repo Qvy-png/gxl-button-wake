@@ -34,6 +34,10 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
   `time_out` knob in the vendor tree (`time_out_store: writel(val, debug_reg)`) — likely the
   BL30 suspend timeout. Hypothesis: alarms beyond time_out never fire because BL30 aborts or
   clamps the suspend. EXP-E now tests this (probe debug_reg before/after; settimeout rung).
+  **CORRECTED 2026-12-12 16:4x: debug_reg 0xc81000a8 is NOT a separate BL30 timeout — it IS
+  the VRTC alarm register the mainline rtc-meson-vrtc driver writes at suspend_noirq
+  (address identity proven 3 ways, see docs/alarm-wake-flakiness-analysis.md). The real
+  mechanism is the write-at-suspend elapsed-window (H1) + possible BL30 clobber (H2).**
 - **RuntimeWatchdog does NOT survive deep suspend** (2026-12-12, aml-4 proven + code:
   meson_gxbb_wdt_suspend stops the wdt via SET_SYSTEM_SLEEP_PM_OPS). A board stuck in suspend
   with no working wake source stays dark until PHYSICAL power cycle — on every fleet box.
@@ -55,6 +59,21 @@ incomplete). ⇒ DOCTRINE REVISED: the ≤8s alarm backstop is NOT a guarantee �
 alarm-wake failure hits 8s alarms too (matches aml-3's 15s-fail/8s-pass flakiness: it is
 INTERMITTENT, not duration-only). No board in the fleet is safe for unattended suspend
 until the alarm flakiness is root-caused (EXP-E time_out lead still open).
+**ROOT-CAUSE BREAKTHROUGH 2026-12-12 16:4x (board-independent tick):** mainline
+rtc-meson-vrtc.c RE done (docs/alarm-wake-flakiness-analysis.md) — the driver
+programs the HW alarm ONLY at suspend_noirq as a RELATIVE countdown; if suspend
+entry eats the window (alarm_secs<=0) it prints an error and SUSPENDS WITH NO
+WAKE SOURCE (driver has no IRQ → no abort) = silent brick, exactly aml-1's
+signature (busy 1GB box, H1). Also proven: debug_reg 0xc81000a8 IS the VRTC
+alarm register (vendor pm DT + Armbian vrtc rtc@a8 + mainline G12 rtc@a8) —
+the "time_out" knob and the kernel alarm share ONE register. aml-4's 240s fail
+does NOT fit H1 → H2 (BL30 clobbers reg at suspend entry) / H3 (dead tick)
+remain. NEW: EXP-F discriminates all three (pre-write countdown via ko `debug`
+attr BEFORE freeze → no elapsed-window); safety patch drafted
+patches/0001-rtc-meson-vrtc-abort-suspend-on-elapsed-alarm.patch (applies
+clean to 7.4-rc5, converts silent brick into refused suspend; posting awaits
+user). NEXT when a board returns: EXP-F 60s run on aml-3 (serial) FIRST,
+then EXP-E ladder with `echo 'file rtc-meson-vrtc.c +p'` dynamic-debug on.
 Button DTB + ko were LIVE at suspend time, so on next boot: dmesg will show whether the
 ko's PM notifier ran; exit_reg readout still owed (EXP-D incomplete).
 ALL boards need a physical power cycle from the user: .104 (stuck-in-suspend),
@@ -169,6 +188,13 @@ NEXT-BOOT CHECKLIST for aml-2:
    UPDATE 16:1x: EXP-D/E BLOCKED — aml-1 went dark on the ≤8s recipe itself (see CURRENT
    BLOCKER). All suspend-class experiments now require a user-present session on a board
    WITH serial (aml-3) or explicit user acceptance of the power-cycle cost.
+   UPDATE 16:4x: add `echo 'file rtc-meson-vrtc.c +p' > /sys/kernel/debug/dynamic_debug/control`
+   before each rung — printed alarm_secs<=0 + "already passed" = H1 confirmed per attempt.
+6. EXP-F (NEW 16:4x, RUN FIRST on aml-3 when user-present): pre-write the alarm countdown
+   via ko `debug` attr BEFORE the freeze (scripts/exp-f.sh <s>) — removes the elapsed-window
+   entirely. Wakes ⇒ H1 confirmed + this becomes the standard backstop for ALL suspend tests
+   (incl. EXP-A button runs); dark ⇒ H2/H3 (BL30 clobber / dead tick), EXP-E dyn-debug then
+   discriminates. Full reasoning: docs/alarm-wake-flakiness-analysis.md.
 
 ## Phase 1 (superseded notes)
 - RE MATERIALS located 2026-12-12: mainline driver pattern = drivers/irqchip/irq-meson-gpio.c
