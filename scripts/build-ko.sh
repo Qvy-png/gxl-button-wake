@@ -2,15 +2,17 @@
 # Build gxl-wake-test.ko against the rouge 7.2 worktree (pattern from
 # gxl-wifi/scripts/build-ko.sh: LOCALVERSION must match the board kernel,
 # BTF section stripped, podman debian:trixie + cross gcc).
-# usage: build-ko.sh [out-ko-path]
+# usage: build-ko.sh [module-name] [out-ko-path]   (module dir = src/<module-name>)
 set -e
 WT=/home/qvy/Downloads/aml-x96q-rouge-905l/cache/sources/linux-kernel-worktree/7.2__meson64__arm64
-SRC="$(cd "$(dirname "$0")/../src/gxl-wake-test" && pwd)"
-OUT=${1:-/tmp/gxl-wake-test.ko}
+MOD=${1:-gxl-wake-test}
+SRC="$(cd "$(dirname "$0")/../src/$MOD" && pwd)"
+OUT=${2:-/tmp/$MOD.ko}
 
 podman run --rm --security-opt label=disable \
     -v "$WT":/k:z -v "$SRC":/m:z debian:trixie bash -c '
   set -e -o pipefail
+  MOD=$1
   apt-get -qq update >/dev/null
   apt-get -qq -y install build-essential gcc-aarch64-linux-gnu \
       binutils-aarch64-linux-gnu flex bison libelf-dev dwarves >/dev/null 2>&1
@@ -22,12 +24,12 @@ podman run --rm --security-opt label=disable \
     || { echo "FATAL: autoconf.h lacks BTF_MODULES — does not match board kernel"; exit 1; }
   make -C /k M=/m -j16 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
       LOCALVERSION=-edge-meson64 KBUILD_MODPOST_WARN=1 modules 2>&1 | tail -12
-  aarch64-linux-gnu-objcopy --remove-section=.BTF /m/gxl-wake-test.ko
-  cp /m/gxl-wake-test.ko /k/.wake-built.ko
+  aarch64-linux-gnu-objcopy --remove-section=.BTF /m/$MOD.ko
+  cp /m/$MOD.ko /k/.wake-built.ko
   chmod 644 /k/.wake-built.ko
   # strip root-owned build artifacts from the mounted source dir
   make -C /k M=/m clean >/dev/null 2>&1 || rm -f /m/*.o /m/*.ko /m/*.mod /m/*.mod.c /m/.*.cmd /m/Module.symvers /m/modules.order
-'
+' _ "$MOD"
 
 cp "$WT/.wake-built.ko" "$OUT"
 rm -f "$WT/.wake-built.ko"

@@ -1,0 +1,25 @@
+/ {
+	/*
+	 * gxl-ao-wake production driver node (src/gxl-ao-wake).
+	 * NOT yet folded into the live board DTS — the driver's arming path
+	 * awaits EXP-A/B/C verdicts on a live bench. When the verdict is in:
+	 *   1. copy this node into meson-gxlx2-s905w-q96x-rouge.dts top-level {},
+	 *   2. rebuild dtbs, deploy per ROADMAP DTB rules,
+	 *   3. install gxl-ao-wake.ko (modules dir or insmod at boot).
+	 *
+	 * First reg entry = AO ctrl window (exit_reg 0xc810023c, VRTC alarm
+	 * 0xc81000a8). The optional SECOND entry maps the INFERRED AO gpio-irq
+	 * block 0xc81009880 — include it ONLY if EXP-C proves the block exists
+	 * and the bare SMC (EXP-B) does not latch the AO GPIO watch.
+	 *
+	 * wakeup-source here gates the SMC issue (device_may_wakeup); the
+	 * gpio-keys node above stays as the awake-time event path.
+	 */
+	ao-wake {
+		compatible = "amlogic,gxl-ao-wake";
+		reg = <0x0 0xc8100000 0x0 0x400>;
+		wakeup-source;
+		amlogic,wake-reason = <6>;	/* POWER_KEY_WAKEUP (vendor pm.h) */
+		linux,keycode = <116>;		/* KEY_POWER */
+	};
+};

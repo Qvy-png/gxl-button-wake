@@ -180,7 +180,24 @@ NEXT-BOOT CHECKLIST for aml-2:
 - AO intc block @0xc81009880 remains ARCHITECTURAL INFERENCE (CBUS+0x9880 mirror) — EXP-C
   write-readback settles it.
 
-### Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
+### TICK 2026-12-12 17:2x (all 4 boards still dark; aml-3 UART re-probed silent — no power
+   cycle yet): board-independent deliverable — PRODUCTION wake-arming driver written + built:
+   `src/gxl-ao-wake/gxl-ao-wake.c` (DT-gated platform driver: pm_notifier issues SMC
+   0x82000042(reason=6) at PM_SUSPEND_PREPARE iff device_may_wakeup (DT `wakeup-source`),
+   reads exit_reg>>28 at PM_POST_SUSPEND and synthesizes KEY_POWER down+up on its own
+   input device when method==POWER_KEY — the vendor gpio_keypad RESUME pattern; optional
+   2nd reg entry = EXP-C AO-intc contingency arming, off by default so the inferred
+   0xc81009880 is never touched until proven). Built vs rouge 7.2 worktree: vermagic
+   7.2.15-edge-meson64 ✓, zero warnings, all syms standard exports, md5 9acd7f1c1e992fe18f9049d7540dc116
+   (scratch/gxl-ao-wake.ko). `scripts/build-ko.sh` parameterized (module name arg).
+   DT node ready at `dt/ao-wake-snippet.dtsi` — fold into board DTS only after EXP-A/B/C
+   verdict picks the arming path. Kit verification this tick: ko md5 1421cff3 DOES carry
+   the writable `debug` attr (source 15:33 < build 15:59), and EXP-F pre-write semantics
+   confirmed against rtc-meson-vrtc.c source: driver writes RELATIVE alarm_secs to
+   0xc81000a8 at plain-suspend — same units as the ko write; wakealarm=0 → alarm_time=0
+   → driver write skipped → pre-write survives. EXP-F/E/A/B remain board-gated.
+
+## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?
 3. EXP-C: if B fails — ko ioremaps 0xc81009880, readback proves block; arm ch0 (PIN_SEL=7,
