@@ -18,8 +18,12 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - aml-3 (.197) = final target — **SHELVED until user can power-cycle** (asleep since failed
   25s alarm; button DTB + AllowSuspend fix already deployed; UART on ttyUSB0). Ping-check
   opportunistically only.
-- aml-1 (.104) = production HA panel — READ-ONLY reference (no serial + no power-cycle
-  available = never experiment; user's never-lock-yourself-out rule).
+- aml-1 (.104) = **BENCH #3 (released by user 2026-12-12 — "just a testing board", ha-panel
+  verified fully committed: 592c71d == forgejo)**. Panel services stopped+disabled, boot DTB
+  backed up (.pre-button.bak — same rouge DTB family, button DTB deployable), phy-relink hook
+  deployed, AllowSuspend=yes. NO serial tap and user cannot power-cycle today: prefer it for
+  non-suspend experiments; suspend tests only with the proven-safe recipe
+  (rtcwake -m no -s 8 && systemctl suspend → ≤8s alarm + hook relinks → ssh returns).
 
 ## Established facts (do not re-derive)
 - Deep suspend + RTC alarm wake WORKS (8s alarms 2/2; 25s failed once — duration ladder pending)
