@@ -18,9 +18,12 @@ hardware when the alarm is disabled so a stale countdown can never
 outlive the clear.
 
 Together with the previous patch (refuse suspend on an elapsed alarm),
-this removes the silent-brick failure mode observed in the field:
+this removes the elapsed-window silent brick observed in the field:
 `rtcwake -m no -s N && systemctl suspend` intermittently left Amlogic
-GXLX2 boards asleep with no wake source at all.
+GXLX2 boards asleep with no wake source at all, because the countdown
+computed at suspend entry had already expired. Programming the
+countdown at arm time removes that race; the refusal in patch 1 makes
+any residual expired-alarm case loud instead of silent.
 
 Fixes: 6ef35398e827 ("rtc: Add Amlogic Virtual Wake RTC")
 Signed-off-by: qvy <delaguilarobin5@gmail.com>

@@ -1,9 +1,19 @@
 # Upstream posting kit — rtc: meson-vrtc alarm fixes (patches 0001+0002)
 
-Status: **READY, NOT POSTED** — posting awaits (a) user go-ahead and (b) board
-acceptance of the same patches (accept-vrtc.sh PASS + exp-f-prod.sh ON-TIME on
-aml-3). Maintainers will ask "tested on hardware?" — the field evidence in the
-commit messages must be backed by the passing experiments before we send.
+Status: **RE-SCOPED 2026-12-13 (M2 reframe) — NOT POSTED.** accept-vrtc.sh PASS
+achieved 2026-12-12 23:0x on .197 (serial-proved -EBUSY refusal) → the 0001
+claim is field-hard. exp-f-prod.sh 60s = DARK verdict → the "wakes on time"
+claim for 0002 is RETRACTED and must not be sent: the 23:2x ALARM-UNITS
+discovery (docs/alarm-wake-flakiness-analysis.md + ROADMAP TICK 23:2x) shows
+the countdown reg behaves as fast ticks (ms-scale wakes for "8s" alarms) and
+long countdowns never fire regardless of write time — a BL30-side anomaly a
+0003 candidate may later address (awaits EXP-G rate proof).
+Posting options for the user: (A) post 0001 alone now — silent-brick→refusal
+fix fully field-proven, no unverified claims; (B) post 0001+0002 with the
+re-worded cover letter below (0002 justified by vendor-flow parity +
+stale-countdown clear, no wake-timing claim); (C) hold the series until EXP-G
+settles the tick-rate model. Maintainers will ask "tested on hardware?" —
+option A/B wording only asserts what the serial evidence backs.
 
 ## Verification matrix (2026-12-12 22:2x tick)
 
@@ -78,9 +88,12 @@ clears the HW countdown on alarm disable — the vendor leaves a stale
 countdown, a latent phantom-wake bug).
 
 Both tested on Amlogic GXLX2 (S905L2) boards with kernel 7.2.15-edge
-fleet builds; elapsed-alarm suspend is refused with patch 1, and a
-plain `rtcwake -m no -s 60 && systemctl suspend` wakes on time with
-patch 2 where the stock driver bricked.
+fleet builds: with patch 1 live, an elapsed-alarm suspend is refused
+instead of bricking the board (serial-confirmed: "alarm time already
+passed: -2s" followed by platform_pm_suspend returning -EBUSY). Patch 2
+aligns the driver with the vendor arm-time flow that ships in production
+on this silicon, and clears the hardware countdown on alarm disable so a
+stale value can never outlive the clear.
 
 qvy (2):
   rtc: meson-vrtc: abort suspend when the alarm has already elapsed
@@ -90,10 +103,13 @@ qvy (2):
  1 file changed, 40 insertions(+), 2 deletions(-)
 ```
 
-CAVEAT in the last paragraph: fill those two claims ONLY after the board
-acceptance passes (accept-vrtc.sh = refusal proven with 0001 live;
-exp-f-prod.sh 60s ON-TIME = long-alarm wake proven with 0002 live). Until
-then the honest wording is "tested: refusal path" or hold the series.
+HONESTY RULE (2026-12-13 re-scope): the cover letter above asserts ONLY the
+refusal-path evidence (field-proven on .197 serial) and vendor-flow parity.
+Do NOT add any "long alarms now wake on time" sentence — exp-f-prod 60s came
+back DARK on the same board (see ROADMAP TICK 23:2x→00:2x: the countdown
+register shows a tick-vs-seconds anomaly on this BL30 that neither patch
+claims to fix). If option (A) is chosen, drop patch 2 and the "Together with"
+paragraph from 0001's message stays valid as-is.
 
 ## Known open questions a reviewer may raise
 

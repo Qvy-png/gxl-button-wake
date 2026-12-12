@@ -784,6 +784,32 @@ NEXT-BOOT CHECKLIST for aml-2:
    (Stage 1, now journald-backed) → Stage 2 prewrite 32768; .136 power cycle →
    EXP-A/B press rounds with user at bench.
 
+## TICK 2026-12-13 00:3x→00:5x (.104/.178 UP, .136/.197 dark — UART .197 re-probed
+   SILENT, no power cycle): EVTEST CAPTURE GATE CLOSED + POSTING KIT HONESTY RE-SCOPE.
+   - Verification gate "evtest press capture" DONE via software injection on .104
+     (button DTB v2 live, irq32 armed): HandlePowerKey=ignore verified BEFORE inject
+     (drop-in predates current boot + board survived the 2 pre-existing irq counts);
+     injection = `timeout 2 gpioset -c gpiochip0 7=0` then `... 7=1` — libgpiod
+     v2.2.1 on the fleet images: `-c` IS the correct form and gpioset HOLDS the
+     line until exit, so `timeout` kills the successful holder (rc 124) and the
+     `||` positional fallback prints a bogus "invalid line value" error — the
+     edge already landed. Phase-0 note `gpioset -c gpiochip0 7=0` stands as-is.) →
+     evtest on event0 captured KEY_POWER value 1 + SYN_REPORT + value 0 (50 ms
+     debounce release pair), irq32 count 2→3, board alive after.
+   - Upstream posting kit re-scoped per the 23:2x M2 reframe (the retraction was in
+     the ROADMAP but not yet reflected in the kit): cover-letter "wakes on time"
+     claim REMOVED (falsified by EXP-F DARK), replaced with the serial-proven
+     refusal-path claim + vendor-parity wording; status header now offers three
+     posting options (A: 0001 alone — fully defensible now; B: 0001+0002 re-worded;
+     C: hold for EXP-G). 0002 commit message scoped to the elapsed-window brick
+     (its "removes the silent-brick failure mode" was falsified as-written by
+     EXP-F: long countdowns still never fire — that is the BL30 tick anomaly,
+     out of 0002's scope). Patch-file edit is message-only; diff hunks untouched.
+   NEXT: unchanged — .197 power cycle (user) → arm UART → FORCE=1 exp-g.sh .197
+   (Stage 1 journald-backed) → Stage 2 prewrite 32768; .136 power cycle →
+   EXP-A/B physical press rounds with user at bench; user pick of posting
+   option A/B/C (agent does not post to external lists).
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?
@@ -832,8 +858,11 @@ NEXT-BOOT CHECKLIST for aml-2:
 
 ## Verification gates (final acceptance)
 - [x] Phase 0: gpio-keys binds (aml-2: input0/event0 + irq 32 armed, 2026-12-12);
-      evtest press capture pending aml-2 power cycle (indirect proof already: injected
-      edge reached logind → poweroff)
+      **SOFTWARE-INJECTED evtest capture DONE 2026-12-13 on .104**: gpioset falling
+      edge on gpiochip0 line 7 → evtest /dev/input/event0 logged KEY_POWER value 1 +
+      SYN + value 0 (50 ms debounce release), irq32 count 2→3, board survived
+      (HandlePowerKey=ignore re-proven empirically). PHYSICAL press capture still
+      pending user at bench (EXP-A/B round).
 - [x] aml-4 wdt-survives-suspend gate: NEGATIVE (2026-12-12) — wdt dead across suspend,
       aml-4 marked suspend-experiments-unsafe (see Board roles)
 - [ ] Phase 1: echo mem > /sys/power/state → jumper press → box wakes (aml-2 first, then aml-3)
