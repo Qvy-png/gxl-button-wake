@@ -77,6 +77,13 @@ NEXT-BOOT CHECKLIST for aml-2:
    in suspend. Binding success ≠ wake capability. Phase 1 (AO intc RE) is the remaining work.
 
 ## Phase 1: AO-side wake arming (the RE project)
+- RE MATERIALS located 2026-12-12: mainline driver pattern = drivers/irqchip/irq-meson-gpio.c
+  (6.18 fleet worktree ~/build/cache/sources/linux-kernel-worktree/6.18__meson64__arm64) —
+  INIT_MESON_A4_AO_COMMON_DATA + a4_ao_params + "amlogic,a4-gpio-ao-intc" prove the AO variant
+  pattern; GX AO compatible does NOT exist yet (must add). Vendor reference DTB: extract from
+  /home/qvy/Code/tvbox-extract/emmc_full_backup.img (ampere A9 full eMMC dump — find boot/emmc
+  partition, pull p291/p295 dtb, dtc -I dtb | grep ao_gpio_intc for reg + GIC SPI number).
+  NEXT TICK: start there.
 - CBUS intc dies with GIC in deep suspend — wake needs the AO block (c81009880) or SCP wake regs
 - RE sources: vendor 4.9/3.10 BSP (drivers/amlogic/input, pm code); fleet eMMC may hold stock
   Android = live reference (probe /proc/interrupts, /sys pm, iomem dumps around remote wake)
