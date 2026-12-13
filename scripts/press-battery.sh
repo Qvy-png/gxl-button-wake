@@ -3,9 +3,9 @@
 # bench board so the live session is one command + N physical presses.
 #
 # usage: press-battery.sh <ip> [wait_s] ["arm0 arm2 arm6"]
-#   wait_s  backstop ceiling per round (ko pre-write V=8*WAIT; fires AT OR
-#           BEFORE wait_s under the >=8Hz rate floor — early wake = invalid
-#           round, board-safe). Default 60. Ceiling 4095 (T1 15-bit field).
+#   wait_s  backstop per round in seconds (driver-path rtcwake -s WAIT; fires
+#           ~(WAIT-latency)s post-entry under freeze(V)=V*1s, docs §23).
+#           Default 60 (<=60 sits in the serial-proven fires zone).
 #   modes   round order; default "arm0 arm2 arm6" — arm0 FIRST per BL31 RE §6
 #           (2026-12-13: no AP-callable SMC arms a wake source, so the arm2/
 #           arm6 SMC component is INERT and every round is EXP-A semantics;

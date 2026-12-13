@@ -22,17 +22,19 @@
 # EXP-A semantics — run arm0 FIRST.
 #
 # SAFETY: no board-side recovery net exists (wdt dies in suspend, proven
-# 2026-12-12). BACKSTOP MODEL REVISED 2026-12-13 03:3x: the old `wakealarm +N`
-# form is DEAD as a press-window net — the VRTC countdown reg ticks at ~8 Hz
-# (EXP-G stage 2: V=8 woke in ~1.0 s), so an "8 s" alarm wakes the board ~1 s
-# after entry, BEFORE the user can press. New form: ko `debug` PRE-WRITE of
-# V = 8*WAIT with wakealarm clear (fixed ko: alarm_time==0 -> driver skips its
-# suspend write -> pre-write survives, proven by the V=8/V=32768 rungs).
-# Rate is only pinned at ONE point (V=8 -> ~1 s), so true rate >= 8 Hz:
-# the backstop fires AT OR BEFORE WAIT seconds — early wake = invalid test but
-# board-safe (benign), never late. Sole residual risk = "mid-range values never
-# fire" (theory T2) — that is exactly what the V=1024 rung on .136 tests; until
-# it passes, press rounds stay USER-PRESENT (power adapter in hand).
+# 2026-12-12). BACKSTOP MODEL FINAL 2026-12-13 §23: datasheet-pinned TIMERA
+# tick = 1 ms timebase x reload 10 = 10 ms per decrement => freeze(V) = V x
+# 100 x 10 ms = V SECONDS (AO_DEBUG_REG2 unit is plain seconds; the old
+# "~8 Hz / ms-wake" readings were logind latency eating the alarm budget
+# before the driver's suspend-time rewrite — H1 with correct units).
+# Backstop form: DRIVER PATH — plain `rtcwake -m no -s WAIT` before suspend
+# (fixed ko rewrites remaining at entry; fires ~(WAIT-latency)s). WAIT<=60
+# sits inside the serial-PROVEN fires zone (stage-1 .197 ~57s fired).
+# The 03:3x pre-write V=8*WAIT form is RETIRED: wrong rate (fires 8x too
+# late under V x 1 s) AND the ko pre-write path is the sole suspect behind
+# the never-fired rungs (V=1024/V=32768 were both pre-writes; every fired
+# rung was a driver write). Press rounds stay USER-PRESENT until the
+# exp-f-prod 120 driver-path rung on .136 settles WINDOW vs path defect.
 # CRITICAL: requires the FIXED vrtc ko (96027d8d, clear-on-disable live) —
 # the old 985e62b9 leaves a stale alarm_time that re-arms or refuses at suspend.
 # Verified FUNCTIONALLY below (arm->reg!=0, clear->reg==0), not by md5
@@ -45,10 +47,7 @@ KO=${KO:-/root/gxl-wake-test.ko}
 LOG=/root/exp-ab.log
 
 if [ "$ARM" != 0 ] && [ "$ARM" != 2 ] && [ "$ARM" != 6 ]; then
-    echo "usage: exp-ab.sh <arm0|arm2|arm6> [wait_s]  (wait_s = backstop seconds, fires <=wait_s)"; exit 1
-fi
-if [ "$WAIT" -gt 4095 ] 2>/dev/null; then
-    echo "REFUSED: V=8*WAIT would exceed the 15-bit countdown field (T1 ceiling ~4095 s)"; exit 1
+    echo "usage: exp-ab.sh <arm0|arm2|arm6> [wait_s]  (wait_s = backstop seconds, fires ~wait_s post-entry)"; exit 1
 fi
 
 exec >>"$LOG" 2>&1
@@ -74,8 +73,8 @@ echo "RTC device: $RTC"
 # arm 300 s -> reg must go non-zero (0002 arm-time write; stock leaves 0),
 # clear     -> reg must go 0    (0002-FIX clear; old 985e62b9 leaves stale count).
 # One probe discriminates stock / old-patched / fixed-live. The FIXED clear is
-# what makes the pre-write backstop survive (alarm_time==0 -> driver skips its
-# suspend-time write), so this gate is load-bearing for the whole net.
+# what keeps the driver-path backstop honest (stale alarm_time from this very
+# probe would leak into the suspend write), so this gate is load-bearing.
 [ -e /sys/kernel/gxl_wake/debug ] || { echo "FATAL: gxl-wake-test ko not live (no debug attr)"; exit 1; }
 rtcwake -d /dev/$RTC -m no -s 300
 sleep 1
@@ -106,10 +105,12 @@ if [ "$ARM" = 2 ]; then
 fi
 [ "$ARM" != 0 ] && echo "$ARM" > /sys/kernel/gxl_wake/arm
 
-# backstop (NEW FORM): pre-write V = 8*WAIT ticks. Rate floor ~8 Hz (V=8 woke
-# in ~1.0 s) => fires AT OR BEFORE WAIT s; early wake = invalid test, board-safe.
-echo $((8 * WAIT)) > /sys/kernel/gxl_wake/debug
-echo "backstop prewrite V=$((8 * WAIT)) (~<=${WAIT}s at >=8Hz)"
+# backstop (DRIVER PATH, §23): arm the RTC alarm for WAIT s; the fixed ko's
+# suspend-time rewrite lands remaining~(WAIT-latency) at detect_key entry and
+# freeze(V)=V*1s => fires ~(WAIT-latency)s after entry. Press must land
+# before that; early backstop-fire = invalid round, never a lost board.
+rtcwake -d /dev/$RTC -m no -s "$WAIT"
+echo "backstop: wakealarm +${WAIT}s (driver path, fires ~${WAIT}s post-entry)"
 
 # BL30 WRITE CAPTURE (2026-12-13 05:4x, WIDENED 07:4x): diff gpio_intc regs
 # across the freeze to see exactly what BL30 wrote at suspend entry.
@@ -137,19 +138,24 @@ fi
 
 echo "suspending $(date -Is)"
 if ! systemctl suspend; then
-    # With the fixed ko and wakealarm cleared a refusal should NOT happen; if it
-    # does, a stale alarm_time is live (old ko) — the trust gate missed it.
-    echo "=== $(date -Is) SUSPEND REFUSED by logind — unexpected with pre-write"
+    # With the fixed ko a refusal should NOT happen; if it does, a stale
+    # elapsed alarm_time is live (old ko) — the trust gate missed it.
+    echo "=== $(date -Is) SUSPEND REFUSED by logind — unexpected with driver-path"
     echo "    backstop (stale alarm_time? old ko live?). Button test INVALID — re-run."
     echo 0 > /sys/class/rtc/$RTC/wakealarm 2>/dev/null || true
     echo "=== DONE (refused)"
     exit 2
 fi
 # resumed (by press or by backstop)
+# CRITICAL cleanup: if the PRESS woke the board, the backstop alarm is still
+# pending — the RTC core re-arms it at resume (stale alarm_time -> next round's
+# driver suspend-write lands a huge remaining -> early phantom wake or 0001
+# refusal). Clear unconditionally the moment we are back.
+echo 0 > /sys/class/rtc/$RTC/wakealarm 2>/dev/null || true
 # VERDICT KEY: exit nibble 6 (POWER_KEY) or 2 (REMOTE = arm2 channel route)
-# = button wake; 7 (AUTO) = backstop/tick
-# wake — if no press happened, or the wake came <=~1 s after entry, the rate is
-# faster than 8 Hz and the press window was too short (retry with bigger WAIT).
+# = button wake; 7 (AUTO) = backstop alarm wake (freeze(V)=V*1s, §23) —
+# if no press happened, or the wake came well before WAIT s, the round was
+# too short or the entry latency ate the budget (retry with bigger WAIT).
 echo "=== $(date -Is) RESUMED boot_id=$(cat /proc/sys/kernel/random/boot_id)"
 echo "exit after: $(cat /sys/kernel/gxl_wake/exit)"
 if [ -e /sys/kernel/gxl_wake/peek ]; then

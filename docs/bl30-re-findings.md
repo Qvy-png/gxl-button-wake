@@ -1060,3 +1060,76 @@ add the missing branch to detect_key instead of faking the handshake:
    NOT yet implemented — design recorded; bl30-patch.py gains a bl301 mode next.
 Tools: scripts/bl301-scan.py (literal+const-tracking scan), scripts/bl301-xref.py
 (Thumb ldr-literal xref + function dump) — both tracked this tick.
+
+
+## §23 — 2026-12-13 15:2x tick: W8/W10 statically DEAD; TIMERA tick pinned 10 ms (freeze = V×1 s); the "duration ceiling" shrinks to ONE data point — and it sits on the suspect pre-write path
+
+**1. W8/W10 (narrow alarm field) killed statically — no board needed.**
+Full detect_key disasm of the FLEET bl301 blob (0x1404..0x1518, this tick):
+`muls r4,r3,#100` @0x140c (u32), TIMERA branch @0x147a consumes slot via
+`subs r2,#2` + `adds r4,r4,r2` (= time_out_ms--, u32), zero-test `cbz r4` →
+`bl wakeup_timer_clear` + r0=7. NO ubfx/uxtb/and-mask anywhere in the function;
+bit-exact vs vendor pwr_ctrl.c:189 `unsigned time_out_ms = time_out*100`.
+The live awake readback already proved bits>=20 writable (0x100000 latched on
+.104, 23:5x tick). => ROADMAP's queued V=1000 rung (built to arbitrate
+W8 ~29 s vs W10 ~125 s vs WINDOW) is MOOT — retired before it cost a cycle.
+
+**2. Tick rate pinned: freeze(V) = V x 1 s.**
+registers.h: P_ISA_TIMER_MUX=0xc1109940, P_ISA_TIMERA=0xc1109944 — exactly the
+wakeup_timer_setup literal pool (0x40c/0x410 decode as those two words).
+§16 datasheet table (TIMERB timebase bits[3:2]: 00=1us/01=10us/10=100us/11=1ms)
+applies to TIMERA at bits[1:0]=3 -> 1 ms timebase; reload 10 -> IRQ every
+10 ms — matches the vendor comment "10ms generate an interrupt" verbatim.
+Decrement is per-IRQ => freeze = V x 100 x 10 ms = V seconds. AO_DEBUG_REG2
+("time_out") is in SECONDS — the vendor auto-suspend semantics, no unit bug.
+(The variable name time_out_ms is vendor sloppiness: it counts 10 ms ticks.)
+
+**3. Re-fit of EVERY alarm data point under freeze = V x 1 s — all driver-path
+points fit; both DARK rungs were ko PRE-WRITE points:**
+- EXP-D "8 s" spans 1.046/1.2/1.4 s: logind ate ~7 s of the budget before the
+  driver's suspend-time rewrite -> V~1 at entry -> ~1 s wake. FITS EXACTLY —
+  the ms-wake ghost was H1 (entry latency) with wrong units, not a tick anomaly.
+- stage-1 .197 60 s: driver wrote ~57 remaining -> fired ~57 s, SERIAL-PROVEN
+  (exit_reason:0x07 + resume ramps; board died in resume = rouge-c class).
+- EXP-F .197 60 s DARK: same fire + resume crash (that is precisely what the
+  stage-1 rerun established).
+- .178 240 s DARK: fired ~237 s + DEAF resume (WiFi-only; phy-relink covers
+  end0 only) — ambiguous witness, not a negative.
+- V=32768 pre-write rung: predicts 32768 s = 9.1 h; observed ~95 min =>
+  UNINFORMATIVE under this model (the 03:23 "M4 falsified" verdict was scored
+  against the wrong rate model; the (60,1024] V-boundary framing dissolves).
+- V=1024 pre-write rung: predicts 1024 s = 17.1 min; watcher STILL-DARK at
+  +30 min => the SOLE surviving ceiling data point.
+Discriminating variable between all-fired and all-dark: the WRITE PATH.
+(i) real WINDOW in (60 s, 1024 s), or (ii) pre-write path defect. No mechanism
+found for (ii) — RTC-core rtc_suspend touches no alarm (class.c read this
+tick: HCTOSYS time snapshot only), alarmtimer has nothing pending after a
+clean wakealarm=0, BL30/BL301 never write the reg (§16). But note the
+readback-verified pre-write only proves the value sits in the reg WHILE AWAKE;
+whatever consumes it between freeze and detect_key-entry readl is unobservable.
+
+**4. Queue change (replaces the V=1000 rung on .136 return):**
+run `FORCE=1 scripts/exp-f-prod.sh 192.168.1.136 120` — DRIVER path,
+production mechanism, value range adjacent to the proven-fires 57 s:
+fires ~117 s => (ii) path defect confirmed + long backstops trustworthy;
+DARK => (i) ceiling real and in (60 s, 120 s). Either verdict is decisive;
+only (i) costs a cycle (same cost the V=1000 rung already carried).
+
+**5. Press-round backstop MOVED TO DRIVER PATH (kit fix this tick):**
+exp-ab.sh backstop was pre-write V=8*WAIT — dead model (would fire at 8*WAIT
+SECONDS under V x 1 s, i.e. 8x too late) AND suspect path. Replaced with
+`rtcwake -m no -s $WAIT` immediately before suspend: driver rewrites remaining
+at entry (fixed ko), fires ~(WAIT - latency) s, and WAIT<=60 sits inside the
+serial-PROVEN fires zone. The 15-bit-field REFUSE gate (T1) removed — dead.
+Register trust gate stays (it validates the fixed-ko clear that keeps the
+driver-path rewrite honest).
+
+**6. Bonus static find — cbz-at-zero spurious-wake hazard is gated in practice:**
+if the reg reads 0 at detect_key entry (no alarm), time_out_ms==0 and TIMERA is
+never armed — but the branch `cbz r4 -> AUTO(7)` fires on ANY slot[0] stamp,
+and TIMERB's boot 1 s tick also routes NVIC IRQ1 -> slot[0] (§15/§16). A stale
+slot==1 at entry would wake every no-alarm suspend in <=1 s. EXP-A (no-alarm
+suspend on .136, dark >=5 min) proves the slot region is clean at entry
+(the §6 suspend-entry memset covers the d380 wake-slot block) — press-round
+arm0 rounds therefore start from a genuinely quiet slot. Latent hazard only if
+anything ever re-stamps slot[0] between memset and the first loop pass.

@@ -27,9 +27,14 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
   8s alarm failed to fire (see CURRENT BLOCKER) — needs user power cycle.**
 
 ## Established facts (do not re-derive)
-- Deep suspend + RTC alarm wake WORKS (8s alarms 2/2; 25s failed once — duration ladder pending)
-  — UPDATE 2026-12-12: 240s alarm FAILED to fire on aml-4 too. Working durations so far: only ≤8s.
-  Backstop alarms MUST be ≤8s (proven-fire); longer backstops are false security.
+- Deep suspend + RTC alarm wake WORKS. RATE MODEL FINAL (§23, 2026-12-13): alarm reg
+  unit = SECONDS, freeze(V) = V x 1 s (TIMERA 1 ms timebase x reload 10 = 10 ms per
+  decrement, datasheet + vendor comment pinned). Historical "8s fired / 15s+ dead"
+  was NOT duration: fired spans ~1 s = logind latency left V~1 at entry; the ≥15 s
+  "failures" were rouge-c resume-crash (.197) / deaf WiFi resume (.178). Both
+  never-fire rungs that implied a duration ceiling (V=1024, V=32768) were ko
+  PRE-WRITES — the only unexplained class; driver-path 120 s rung arbitrates
+  (see CURRENT BLOCKER). Backstops: driver path only, WAIT<=60 proven zone.
   NEW LEAD 2026-12-12 15:3x (vendor gx_pm.c re-read): debug_reg 0xc81000a8 is a WRITABLE
   `time_out` knob in the vendor tree (`time_out_store: writel(val, debug_reg)`) — likely the
   BL30 suspend timeout. Hypothesis: alarms beyond time_out never fire because BL30 aborts or
@@ -57,6 +62,29 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 15:2x): **.136 DARK (6th cycle owed), .178 UP
+   armed (WiFi-only = deaf-resume, verdicts from it worthless), .197 UP (old ko live,
+   suspends REFUSE = safe), .104 BACK (user cycled ~14:05, cold boot picked up the
+   fixed initramfs ko; no-serial gate stands). V=1000 rung RETIRED UNRUN — §23 killed
+   its targets: W8/W10 field-truncation is statically DEAD (fleet bl301 detect_key =
+   full u32 math, `muls r4,r3,#100` + `adds` decrement, zero masks; + bits>=20
+   readback-proven writable) and the TIMERA tick is DATASHEET-PINNED: timebase
+   bits[1:0]=3 -> 1 ms x reload 10 = 10 ms/decrement => **freeze(V) = V x 1 s**
+   (reg unit = plain seconds, vendor comment "10ms generate an interrupt").
+   Re-fit under V x 1 s: EVERY driver-write rung fits (EXP-D ~1 s spans = logind ate
+   7 of 8 s budget -> V~1 at entry, H1 with correct units; stage-1 .197 ~57 s fired
+   serial-proven; EXP-F/.178 DARKs = resume-crash/deaf-resume, not no-fire);
+   V=32768 rung becomes UNINFORMATIVE (predicts 9.1 h, observed 95 min); the ONLY
+   surviving ceiling point is V=1024 — and BOTH never-fire rungs were ko PRE-WRITES
+   while every fired rung was a driver write. Discriminator replaced: on .136 return
+   run **FORCE=1 scripts/exp-f-prod.sh 192.168.1.136 120** (driver path, production
+   mechanism): fires ~117 s => pre-write path defect + long backstops trustworthy;
+   DARK => real ceiling in (60 s, 120 s). KIT: exp-ab.sh + press-battery.sh backstop
+   MOVED to driver path (rtcwake -m no -s WAIT; pre-write V=8*WAIT retired — wrong
+   rate AND suspect path), post-resume wakealarm clear added (press-wake leaves the
+   alarm pending -> core re-arms -> poisons next round), 15-bit REFUSE gate removed.
+   Full write-up docs/bl30-re-findings.md §23 (incl. cbz-at-zero slot-hygiene note:
+   EXP-A dark >=5 min proves wake slots are clean at detect_key entry). Was:
 ## CURRENT BLOCKER (revised 2026-12-13 15:0x): **.136 DARK again (6th power cycle
    owed — V=1024 rung suspended ~14:33:4x and never fired: STILL-DARK at +30 min,
    watcher verdict 15:03:50). .178 UP + FULLY ARMED (cold boot picked up fixed ko
