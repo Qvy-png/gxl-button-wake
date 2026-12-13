@@ -57,6 +57,16 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 06:3x): boards unchanged (.136/.197 DARK,
+   .104/.178 UP old-vrtc-ko-live suspend-refused) — critical path unchanged:
+   .136 return → V=1024 rung → press rounds. **BL31 DECRYPTED (docs/bl31-re-findings.md):
+   fleet EL3 = vendor BL31 (bl31.enc in the factory boot0 repack; gxlimg -d breaks
+   it — AES key/IV plaintext in header). EXP-B SMC is SAFE (no u-boot hang risk)
+   BUT 0x82000042's handler (ops+0x98; table attribution UNVERIFIED) decodes as
+   a client-registry QUERY, not a wake-arm — and the vendor
+   call site is dead code (kstrtouint returns 0, switch expects 1). TRUE wake-arm
+   interface UNIDENTIFIED: next = BL31 PSCI SYSTEM_SUSPEND path (auto-arm?) +
+   registration-SMC decode (0x30-0x46 family) + bl2.sign unsign hunt.**
 ## CURRENT BLOCKER (revised 2026-12-13 06:1x): boards unchanged (.136/.197 DARK,
    .104/.178 UP old-vrtc-ko-live suspend-refused) — critical path unchanged:
    .136 return → V=1024 rung → press rounds. BL30 static RE now EXHAUSTED (§9):
@@ -1212,6 +1222,40 @@ dark — ping sweep + .197 UART echo-dead, no power cycle): board-independent �
 NEXT: unchanged — .136 power cycle → V=1024 rung → `press-battery.sh .136 60`
 (arm2|arm6|arm0, peek diff now carries §9 verdict key); .197 power cycle →
 stage-1 rerun w/ uart-stamp.py.
+
+## TICK 2026-12-13 06:1x→06:3x (.104/.178 UP old-vrtc-ko suspend-refused, .136/.197
+   dark — ping sweep, no power cycle): board-independent — **BL31 DECRYPTED — the
+   "encrypted BL31" wall from §7/§9 IS DOWN (docs/bl31-re-findings.md).**
+   - FLEET EL3 CONFIRMED = VENDOR BL31: extracted the fleet's own factory FIP
+     (backup_boot0.bin via gxlimg -e): entries bl2.sign/bl30/bl301/**bl31.enc
+     (103936B)**/bl33 — the rouge repack swaps ONLY bl33. SMC 0x82000042 reaches
+     the vendor handler, NOT a u-boot invalid-scall ⇒ the ko's immediate-issue
+     `arm` attr carries NO hang risk (press-round safety question closed).
+   - "Encryption" = AES-256-CBC with key+IV stored PLAINTEXT in the amlcblk
+     header (+64/+96) — `gxlimg -d -t bl3x` decrypts directly. Image: ATF
+     v1.0(debug):98abdeb4b built 2020-10-30, plat/gxl + services/amlogic/sip_svc.c,
+     VA base 0x10100000. Blob kept OUT of git (~/re-blobs/gxl-bl31/, md5
+     e571561c); NEW tracked tool scripts/bl31-dis.py (AArch64 capstone, robust
+     chunked sweep — same early-stop pitfall class as bl30-dis.py).
+   - SMC dispatch fully mapped: binary tree, 40 IDs 0x82000010..0xff → ops-struct
+     fn ptrs (ops base = runtime global 0x101be698, filled by BL2 — no writer in
+     the image). **0x82000042 → ops+0x98; IF the static table @0x10113b50 is the
+     ops struct (UNVERIFIED — BL2 fills the pointer), its handler 0x101090cc =
+     serialize client registry into shared block 0x10040000 — a QUERY, not a
+     wake-arm.** Settling this = unsign bl2.sign and find the ops table.
+   - **VENDOR BUG FOUND: gx_pm.c suspend_reason_store switches on kstrtouint rc
+     (case 1) but kstrtouint returns 0 on success → the SMC call is DEAD CODE,
+     writes return -EINVAL.** The "wake arming = SMC 0x82000042(reason)" premise
+     (Phase-1 RE, gxl-ao-wake driver, exp-ab arm2/arm6) is FALSIFIED at its root.
+     EXP-B press rounds stay valid as EXP-A-class tests (unaided edge?) but the
+     arm semantics must be re-derived from BL31: candidates = registry SMCs
+     0x30-0x46 + PSCI SYSTEM_SUSPEND auto-arm path (gxbb_do_plat_actions).
+   - Queued next board-independent steps (docs §5): decode BL31 suspend path,
+     unsign bl2.sign (gxlimg -u) to find the ops table, p212 bl31 cross-check
+     (its -d gave 0 bytes — different container variant).
+   NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery (now knowing
+   the SMC arm is a no-op: run arm0/EXP-A semantics first); .197 power cycle →
+   stage-1 rerun w/ uart-stamp.py.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
