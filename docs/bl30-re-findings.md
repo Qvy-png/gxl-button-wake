@@ -249,3 +249,49 @@ LIVE HARDWARE FACTS (.104, 2026-12-13 05:4x, ko 2aaadbb9 peek/poke):
   same mask, so its effective arm = edge+falling too (bit17 persists).
 - ko md5 2aaadbb9ac945ada8a316d1ac3d6824a (adds generic `poke <phys> <val>`
   attr; supersedes ffc8fc9d; ledger + artifacts/ updated; live on .104+.178).
+
+## §9 — Registration path CLOSED statically; +10 mystery refined to 3 press-round branches (2026-12-13 06:0x tick)
+
+New tool: `scripts/bl30-callers.py <hexaddr> [ctx]` — finds `bl` call sites with
+arg-setup context (Thumb LSB masked). Full decode of registration fn 0x508c + entry
+loop (called from suspend fn 0x5288 @0x52ee with r8 = descriptor ptr):
+
+- Method-slot array 0x1000d380[8] is cleared to -1 at registration start.
+- Descriptor layout (BL31-filled): {+0: flag→ctrl+8, +4: SOURCE BITMASK→ctrl+0xc,
+  +8: entry count→ctrl+0x10, entries from +0xc, stride 0x1c}. Entry: {+0: source-bit
+  (matched against bitmask: `ldr r2,[entry]; tst r2,[ctrl+0xc]`), +4: pin, +8: selector,
+  +0x14: AO-IRQ, +0x18: mode}.
+- Fixed bitmask branches AFTER the entry loop: 0x80→CBUS 0xc1109940 bit10-clear +
+  NVIC-en, 0x4→NVIC 42 (wifi), 0x100→NVIC 45 (power key), 0x200→NVIC 23 via 0x808
+  (eth). **NO fixed branch for REMOTE** — REMOTE wake is 100% entry-descriptor-driven.
+- Arm fn 0x4fb4 tail-calls 0x10000790 = NVIC_EnableIRQ (writes 1<<(irq&31) to AO-M3
+  NVIC ISER @0x38003840) — but ONLY on the valid-ch path; guard fail (ch>3) returns
+  with NO NVIC enable. So a REMOTE arm that reaches 0x4fb4 with ch=1 self-enables IRQ9.
+
+Two corroborations that reshape §7:
+1. **Vendor stock DT audit (all 6 extracted DTBs): ZERO nodes reference gpio_intc
+   (phandle 0xb2) in `interrupts`.** §7's "the vendor kernel muxes PIN_SEL at boot"
+   is WRONG — the vendor kernel never touches gpio_intc (remote = AO IR block
+   rc@c8100580 via GIC SPI 196; power key = gpio_keypad polling). PIN_SEL is
+   therefore BL30-write-only territory on stock Android.
+2. **Field 7 = GPIOAO_7 is EMPIRICALLY PROVEN on .104** (this tick): debug/gpio shows
+   gpiochip0 = aobus-banks (11 GPIOs, c8100000.bus:pinctrl@14) — so the Phase-0
+   `gpioset -c gpiochip0 7` injection WAS the GPIOAO_7 pad; with live PIN_SEL0 ch1
+   field = 0x07 the edge fired irq32. Mainline hwirq→field is raw (driver line 246:
+   `hwirq << REG_PIN_SEL_SHIFT`), so field 7 = GPIOAO_7 on this silicon.
+
+⇒ The +10 sharpens into a hard trichotomy for the press round (arm2 on .104, where
+ch1←7 is already our button):
+- (a) BL31's REMOTE entry has selector≠0 → routes to 0x4f10 AO-secure path, NO
+      gpio_intc write: peek diff empty, wake iff NVIC9 fed by the AO IR block's own
+      line (pad-independent) — button wake via arm2 would NOT fire on a bare jumper.
+- (b) entry selector==0 with pin such that (pin+10) ORs cleanly into 0x07 → only
+      pin∈{0..7} subsets work; pin=0 → OR 0x0a → field 0x0f = CLOBBER off GPIOAO_7
+      (press then does nothing, peek shows the write).
+- (c) entry selector==0, pin pre-offset by BL31 (e.g. stores -3 mod 256 = 253 →
+      253+10 = 263&0xff = 7 ✓ idempotent) → wake + clean peek diff. No static way
+      to distinguish; bl31.img encrypted (magic 0x12348765).
+
+Verdict key for press-battery arm2 round (extends §8): nibble=2 + wake = WIN;
+nibble≠2 + PIN_SEL0 delta = branch (b) clobber (fix: none AP-side — switch to arm6);
+nibble≠2 + no delta = branch (a) or SMC-dead (distinguish via arm6 round).

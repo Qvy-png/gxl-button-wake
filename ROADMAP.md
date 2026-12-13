@@ -57,6 +57,13 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 06:1x): boards unchanged (.136/.197 DARK,
+   .104/.178 UP old-vrtc-ko-live suspend-refused) — critical path unchanged:
+   .136 return → V=1024 rung → press rounds. BL30 static RE now EXHAUSTED (§9):
+   REMOTE wake is 100% BL31-descriptor-driven (no fixed branch in 0x508c), the
+   PIN_SEL +10 offset resolves to a 3-branch trichotomy that ONLY the press-round
+   peek diff can settle (docs/bl30-re-findings.md §9 verdict key). Vendor stock
+   DTs carry ZERO gpio_intc users — PIN_SEL is BL30-write-only on stock Android.
 ## CURRENT BLOCKER (revised 2026-12-13 06:0x): boards unchanged (.136/.197 DARK,
    .104/.178 UP old-vrtc-ko-live suspend-refused) — critical path unchanged:
    .136 return → V=1024 rung → press rounds. PRESS ROUND NOW INSTRUMENTED for
@@ -1181,6 +1188,30 @@ NEXT-BOOT CHECKLIST for aml-2:
    NEXT: unchanged — .136 power cycle → V=1024 rung → `press-battery.sh .136 60`
    with user at bench (now with BL30 write-capture); .197 power cycle → stage-1
    rerun w/ uart-stamp.py.
+
+## TICK 2026-12-13 06:0x→06:1x (.104/.178 UP old-vrtc-ko suspend-refused, .136/.197
+dark — ping sweep + .197 UART echo-dead, no power cycle): board-independent —
+**BL30 STATIC RE EXHAUSTED: §9 delivered (docs/bl30-re-findings.md).**
+- NEW tracked tool `scripts/bl30-callers.py` (bl-call-site finder, Thumb LSB
+  masked — the class of miss that hid the arm-fn callers from `xref`).
+- Registration fn 0x508c + entry loop fully decoded: descriptor {+4 bitmask,
+  +8 count, entries stride 0x1c: +0 source-bit, +4 pin, +8 selector, +0x14
+  AO-IRQ, +0x18 mode}; fixed bitmask branches cover wifi/power-key/eth/CBUS-ack
+  but **NOT REMOTE** → H-IR arming is 100% BL31-descriptor data (encrypted) —
+  the last static hope for pre-settling the pin argument is DEAD; press round is
+  the sole arbiter. Arm fn 0x4fb4 tail-calls NVIC_EnableIRQ (AO M3 NVIC ISER
+  @0x38003840) on the valid-ch path only.
+- §7 CORRECTION: vendor stock DTBs (all 6) have ZERO gpio_intc interrupt users —
+  "vendor kernel muxes PIN_SEL at boot" was wrong; PIN_SEL is BL30-write-only on
+  stock Android.
+- +10 mystery refined to a 3-branch trichotomy (AO-secure-route / clobber /
+  pre-offset-idempotent) with a verdict key mapped onto the exp-ab.sh peek diff —
+  press-round forensics now fully pre-planned, no new instrumentation needed.
+- Empirical anchor re-proven: .104 gpiochip0 = aobus-banks ⇒ Phase-0 injection
+  WAS GPIOAO_7; field 7 = GPIOAO_7 stands (mainline writes raw hwirq, driver L246).
+NEXT: unchanged — .136 power cycle → V=1024 rung → `press-battery.sh .136 60`
+(arm2|arm6|arm0, peek diff now carries §9 verdict key); .197 power cycle →
+stage-1 rerun w/ uart-stamp.py.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
