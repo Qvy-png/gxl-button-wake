@@ -57,6 +57,10 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 02:0x): .136 DARK (EXP-G stage-2 V=32768 —
+   M4 predicts SELF-WAKE ~02:55 CET: value/8 s = 68 min; CHECK BEFORE power cycle,
+   it is a free M4 confirmation) + .197 DARK (4th cycle owed). .104/.178 UP but run
+   the OLD ko live (stale alarm_time ⇒ suspends REFUSE = safe). Was:
 ## CURRENT BLOCKER (revised 2026-12-13 01:3x): .197 DARK again (EXP-G stage-1 resume
    crash — 4th power cycle owed); .136 UP + fully armed with the FIXED vrtc ko
    (clear-on-disable now proven live); .104/.178 UP but run the OLD ko live —
@@ -861,6 +865,40 @@ NEXT-BOOT CHECKLIST for aml-2:
    NEXT: .197 power cycle (4th) → stage 2 on .136 (V=32768 rate proof; optionally
    V=8 prewrite-latch probe first — safe under both theories); EXP-A/B press rounds
    on .136 with user at bench; .104/.178 pick up fixed ko at next natural boot.
+
+## TICK 2026-12-13 01:39→02:0x (.136/.178/.104 UP, .197 dark): **EXP-G STAGE 2 RUN
+   on .136 (V=8 safe rung + V=32768 rate rung) — PREWRITE-LATCH PROVEN, M2 KILLED,
+   NEW MODEL M4 (~8 Hz tick). .136 DARK, self-wake predicted ~02:55.**
+   - Pre-flight: disk ko = 96027d8d (fixed; the earlier `find` scare was the
+     rtc-meson-vrtc.ko.orig backup), live clear probe re-confirmed on this boot
+     (arm→reg 0x12d, clear→reg 0x0), wake-test ko live, debug attr RW.
+   - **V=8 prewrite: RESUMED, span 1.046 s, exit_reg nibble 7 (AUTO).** ⇒ ko
+     pre-write latches into BL30 (H2 clobber theory DEAD), 1-Hz seconds theory DEAD
+     at V=8. But 1.046 s is ALSO consistent with a ~1.0 s real countdown — overhead
+     baseline was never pinned, so M2 (32.768 kHz) was not discriminated by this rung.
+   - **V=32768 prewrite: DARK at +420 s** (poll 300 s + 120 s extra, "no route to
+     host"). M2 predicted ~1.0 s countdown ⇒ ~2 s span ⇒ **M2 DEAD**. New leading
+     model **M4: tick ≈ 8 Hz (32.768 kHz/4096)**: V=8 → 1.0 s (matches span!),
+     V=32768 → 4096 s ≈ 68 min ⇒ **falsifiable self-wake prediction ~02:54-02:56
+     CET — next ticks MUST ping .136 before any power cycle; a timed return = M4
+     confirmed live.** Alt theory: narrow countdown field (0x8000 overflow ⇒ 0 ⇒
+     never fires) — V=1024 rung discriminates (M2: 31 ms vs M4: 128 s, both wake
+     ⇒ safe), V=4096 discriminates M4 vs field-width.
+   - M4 reconciles ALL historical data: "≤8 s fires" = ~1 s wakes; "≥15 s dead" =
+     board identity (.197 rouge-c resume-crash UART-proven; .178 240 s = 30 s wake
+     on WiFi-only deaf board). The 23:2x "2-15 ms freeze" figures CONTRADICT M4 —
+     re-verify from persistent journals when boards return before trusting them.
+   - CONSEQUENCES: 0003 conversion patch candidate (×32768) BLOCKED — factor likely
+     ×8; upstream cover letter must not mention durations until rate pinned. EXP-A's
+     23:2x no-alarm-DARK conclusion POISONED (old ko stale-alarm ⇒ suspend may have
+     been REFUSED, not entered) — EXP-A stays open (needs user press anyway).
+   - TOOLING: exp-g.sh verdict awk FIXED (was parsing `$1`="[" — never emitted the
+     froze/span line; both stage bodies now parse $2 and print 32.768k/8/1-Hz
+     predictions + closest-match verdict). bash -n clean.
+   - Full analysis: docs/alarm-wake-flakiness-analysis.md §"2026-12-13 01:4x".
+   NEXT: ping .136 at ~02:55 (M4 self-wake check, free rate proof); .197 power cycle
+   (4th); on .136 return → V=1024 rung (safe, pins rate) → then EXP-A/B press rounds
+   with user at bench; .104/.178 pick up fixed ko at next natural boot.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)

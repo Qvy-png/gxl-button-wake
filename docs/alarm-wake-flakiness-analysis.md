@@ -144,3 +144,43 @@ it — verified against meson64-7.2 archive). Posting awaits user decision
 - If EXP-F validates, all future suspend tests use the pre-write backstop
   with generous N (60–120 s) instead of rtcwake — the elapsed-window
   disappears because the register is armed before the freeze.
+
+
+## 2026-12-13 01:4x — EXP-G Stage 2: pre-write LATCHES; rate is ~8 Hz, not 32.768 kHz (M4)
+
+Two prewrite runs on .136 (fixed ko 96027d8d live + HW-verified, wake-test ko live,
+wakealarm cleared so the driver skips its suspend write, ko `debug` attr writes V
+directly to 0xc81000a8):
+
+- **V=8: RESUMED.** entry->exit span **1.046 s**, exit_reg nibble **7 (AUTO/time_out)**
+  => the countdown fired. Consequences: (1) the ko pre-write **latches into BL30**
+  (H2 "BL30 clobbers the reg at entry" is DEAD); (2) 1-Hz seconds theory DEAD at V=8
+  (predicted ~9 s span); (3) M2 (32.768 kHz) predicted ~0.24 ms countdown => span
+  should equal pure overhead (1.2-1.4 s seen in EXP-D) — 1.046 s is consistent but
+  so is a **~1.0 s real countdown** (8 Hz tick).
+- **V=32768: DARK at +420 s.** M2 predicted a ~1.0 s countdown => ~2 s span — NOT
+  observed => **M2 (32.768 kHz) is DEAD** (caveat: board dark, its exp-g.log unread;
+  assumes suspend happened — readback gate + immediate-dark pattern say yes).
+
+**Model M4: countdown tick ~ 8 Hz (= 32.768 kHz / 4096).** Fits V=8 (1.0 s
+countdown), fits V=32768 = 4096 s ~ 68 min. **Falsifiable prediction: .136
+self-wakes ~ 02:54-02:56 CET** (suspend start ~01:47 + 68 min) — check BEFORE any
+power cycle; if it returns then, M4 is confirmed with a live prediction.
+Alternative: narrow countdown field (0x8000 overflows => latched 0 => never fires)
+— discriminated by the V=1024 rung (M2: 31 ms, M4: 128 s, both wake => safe rung)
+and V=4096 (M4: 512 s; 12-bit-field theory: dark).
+
+Reconciliation of historical data under M4: every "<=8 s alarm fires" was a ~1 s
+wake; the ">=15 s dead" cases were board-identity, not duration — .197 EXP-F 60 s
+UART-proved wake-then-resume-crash (01:3x tick), .178 240 s = 30 s wake on a
+WiFi-only board whose phy-relink hook covers end0 only (alive-but-deaf class).
+The EXP-D "2-15 ms freeze" figures CONTRADICT M4 (1 s countdown) — re-verify
+from .136/.104 persistent journals when the boards return before trusting them.
+
+Patch-series impact: **0003 candidate (secs->ticks x32768 conversion) is BLOCKED**
+— wrong factor if M4 holds (x8). Rate must be pinned (V=1024 rung) before any
+conversion patch or the upstream cover letter may mention durations at all.
+EXP-A's 23:2x "no-alarm suspend stayed DARK => no unconditional AO-GPIO wake"
+conclusion is POISONED: .136 ran the old ko then (dead-code clear => stale
+alarm_time => suspend either refused via 0001 or re-armed a stale countdown) —
+EXP-A stays open and needs the user press round anyway.

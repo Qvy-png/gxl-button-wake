@@ -82,16 +82,19 @@ systemctl suspend
 sleep 6
 BOOT_AFTER=$(cat /proc/sys/kernel/random/boot_id)
 [ "$BOOT_AFTER" = "$BOOT_BEFORE" ] && echo "boot_id: same (RESUMED)" || echo "boot_id: CHANGED — rebooted"
-ENTRY=$(dmesg | awk '/PM: suspend entry/{gsub(/[\[\]]/,"",$1); e=$1} END{print e}')
-EXIT=$(dmesg  | awk '/PM: suspend exit/{gsub(/[\[\]]/,"",$1); x=$1} END{print x}')
+ENTRY=$(dmesg | awk '/PM: suspend entry/{gsub(/[\[\]]/,"",$2); e=$2} END{print e}')
+EXIT=$(dmesg  | awk '/PM: suspend exit/{gsub(/[\[\]]/,"",$2); x=$2} END{print x}')
 if [ -n "$ENTRY" ] && [ -n "$EXIT" ]; then
     ACTUAL=$(awk -v a="$ENTRY" -v b="$EXIT" 'BEGIN{printf "%.3f", b-a}')
-    PRED=$(awk -v v="$D" 'BEGIN{printf "%.3f", v/32768}')
-    echo "kernel froze ${ACTUAL}s; M2 predicts ${PRED}s for V=$D; seconds theory predicts ${D}s"
-    awk -v a="$ACTUAL" -v m2="$PRED" -v s="$D" 'BEGIN{
-        if (a < 2 && a < s/10) print "verdict: M2-CONSISTENT (ms-scale wake, value=" s " would be " s "s in seconds theory)";
-        else if (a >= s-3 && a <= s+20) print "verdict: SECONDS-THEORY (froze ~" a "s) — M2 DEAD";
-        else print "verdict: ODD (" a "s) — read UART"}'
+    echo "entry->exit span ${ACTUAL}s for V=$D (resume overhead ~0.2-1.4s sits on top of the countdown)"
+    awk -v a="$ACTUAL" -v v="$D" 'BEGIN{
+        t32=v/32768; t8=v/8;
+        printf "countdown predictions: 32.768kHz=%.3fs  8Hz=%.1fs  1Hz=%ds\n", t32, t8, v;
+        d32=a-t32; d8=a-t8; ds=a-v;
+        if (d32<0) d32=-d32; if (d8<0) d8=-d8; if (ds<0) ds=-ds;
+        if (d32<=d8 && d32<=ds) print "verdict: closest to 32.768kHz model (M2)";
+        else if (d8<=ds) print "verdict: closest to 8Hz model (M4)";
+        else print "verdict: closest to 1Hz seconds model"}'
 fi
 echo "exit_reg: $(cat /sys/kernel/gxl_wake/exit 2>/dev/null) (nibble 3/7 = alarm-family)"
 echo 0 > /sys/kernel/gxl_wake/debug
@@ -114,12 +117,19 @@ rtcwake -m no -s "$D"
 echo "suspending $(date -Is)"
 systemctl suspend
 sleep 6
-ENTRY=$(dmesg | awk '/PM: suspend entry/{gsub(/[\[\]]/,"",$1); e=$1} END{print e}')
-EXIT=$(dmesg  | awk '/PM: suspend exit/{gsub(/[\[\]]/,"",$1); x=$1} END{print x}')
+ENTRY=$(dmesg | awk '/PM: suspend entry/{gsub(/[\[\]]/,"",$2); e=$2} END{print e}')
+EXIT=$(dmesg  | awk '/PM: suspend exit/{gsub(/[\[\]]/,"",$2); x=$2} END{print x}')
 if [ -n "$ENTRY" ] && [ -n "$EXIT" ]; then
     ACTUAL=$(awk -v a="$ENTRY" -v b="$EXIT" 'BEGIN{printf "%.3f", b-a}')
-    echo "kernel froze ${ACTUAL}s for a ${D}s alarm"
-    awk -v a="$ACTUAL" 'BEGIN{ if (a < 2) print "verdict: M2-CONFIRMED on this board (ms wake) — EXP-F DARK was a resume crash class: CHECK UART for resume logs vs silence"; else print "verdict: froze " a "s — not ms-scale" }'
+    echo "entry->exit span ${ACTUAL}s for a ${D}s alarm (overhead ~0.2-1.4s on top of countdown)"
+    awk -v a="$ACTUAL" -v v="$D" 'BEGIN{
+        t32=v/32768; t8=v/8;
+        printf "countdown predictions: 32.768kHz=%.3fs  8Hz=%.1fs  1Hz=%ds\n", t32, t8, v;
+        d32=a-t32; d8=a-t8; ds=a-v;
+        if (d32<0) d32=-d32; if (d8<0) d8=-d8; if (ds<0) ds=-ds;
+        if (d32<=d8 && d32<=ds) print "verdict: closest to 32.768kHz model (M2)";
+        else if (d8<=ds) print "verdict: closest to 8Hz model (M4)";
+        else print "verdict: closest to 1Hz seconds model"}'
 fi
 echo "exit_reg: $(cat /sys/kernel/gxl_wake/exit 2>/dev/null)"
 dmesg | grep -iE "rtc-meson-vrtc|alarm|suspend exit|suspend entry" | tail -20
