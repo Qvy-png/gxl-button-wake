@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 # Find bl-callers of a function + annotate arg setup before each call site
-# Usage: bl30-callers.py <hexaddr> [ctx_lines]
+# Usage: bl30-callers.py <bl30.bin> <hexaddr> [ctx_lines]
+#   <bl30.bin> = blob path (fleet: ~/re-blobs/gxl-bl30/bl30-fleet.bin) OR "p212"
 import sys, types
-BL30 = "/home/qvy/build/cache/sources/amlogic-boot-fip/p212/bl30.bin"
+BL30 = sys.argv[1]
+if BL30 == "p212":
+    BL30 = "/home/qvy/build/cache/sources/amlogic-boot-fip/p212/bl30.bin"
 src = open("/home/qvy/Code/gxl-button-wake/scripts/bl30-dis.py").read()
 src = src.split('if __name__ == "__main__":')[0]
 mod = types.ModuleType("b30")
@@ -12,8 +15,8 @@ data = mod.load(BL30)
 insns = mod.all_insns(data)
 lits = mod.pc_literals(insns, data)
 
-target = int(sys.argv[1], 16)
-ctx_n = int(sys.argv[2]) if len(sys.argv) > 2 else 14
+target = int(sys.argv[2], 16)
+ctx_n = int(sys.argv[3]) if len(sys.argv) > 3 else 14
 
 print(f"# callers of 0x{target:08x}:")
 for i, ins in enumerate(insns):

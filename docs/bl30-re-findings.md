@@ -445,3 +445,93 @@ Artifacts (vendor blobs, NOT in git): `~/re-blobs/gxl-bl30/` + MD5SUMS
    from SD/UART (proven pipeline exists, .197 has UART).
 3. The press round (arm0) is still FIRST: if the hard-wired gpio_intc→AO line exists
    (0xc1109940 bit10 ack hint), no patch is needed at all.
+
+## §13 SUSPEND-FN FULL DECODE + HANDSHAKE-WRITER ELIMINATION (2026-12-13 08:3x tick)
+
+Closes §12 residual-risk-1 (writer of [0x1000d600]=1) by exhaustive elimination,
+and corrects the §12 patch-surface claim. All addresses FLEET blob (bl30-fleet.bin).
+
+### Fleet suspend fn 0x10003d9c, end-to-end (strings + every callee decoded)
+
+Entry (logs "bl30 get wakeup sources!"): working(0x100070c0)+4=1 (suspend-in-progress
+for the IRQ epilogue); wake-slot sentinel d380[0]=-1; STATUS d400=6 + d404=arg
+(BL30->AP status: 6=suspending); d600=-1; SCPI-channel-7 op (0x3d90 -> 0x100009ac,
+buffer 0x20000000 = M3 SRAM).
+SPIN 1: wait d600==0  (AP handoff ack). Then NVIC-op(7), atomic xchg0 (0x36d4),
+d400=0, REGISTRATION 0x3cf4(&d600) [fleet: descriptor all-zero, see §10].
+Logs "bl30 enter suspend!"; NVIC-op(2) = enable IRQ2 = SCPI doorbell (vector
+0x3f29 -> 0x40a0 -> channel-8 op; mailbox IRQs 32/33/34 per §10 census).
+DEEP BLOCK: 0x370c(0): CBUS 0xc883c174 &= ~0x300 (A53 reset hold); 0x3938:
+0xc883c19c=0, 0xc81000e4 &= ~2, 0xc1104484 clk mask, 0xc81000e0 |= 0x10,
+0xc81000f4 bits[18:23] clear, **0xc81000f8 |= 0x1f (AO wake-source ENABLE, 5 bits —
+undocumented anywhere: THE patch target for a GPIO wake, see correction below)**;
+0x2e38 -> 0x320c DDR self-refresh entry (WFE @0x355a inside DDR-PHY seq);
+0x3a80(0): save SMPCTRL 0xc883c040..4c -> working+0xd8, clear bit30 = cluster down.
+RESUME HANDSHAKE: d400=1 ("suspended"), d404=arg, d600=-1, chan-7 op,
+SPIN 2: wait d600==1  <- the wake ack. Then: d400=0; working+8 = *d604 (method);
+0x383c resume re-arm (iterates saved descriptor entries stride 0x1c re-enabling
+NVIC {0x2e,0x2f,8..11} — fleet: zero entries = no-op; 0x36ec(0) saves+clears
+PIN_SEL 0xc1109884; bit-0x80 branch clears 0xc1109940 bit10 — descriptor-gated,
+NEVER runs on fleet); working+4=0; 0x3a80(1) cluster up (|=0x60000000); 0x2e34;
+0x370c(1) A53 reset release (|=0x100); 0x2158; **exit_reg stamp:
+0xc810023c = (v & ~0xf0000000) | (*d604 & 0xf)<<28** (EXP-D mechanism, complete);
+STATUS_REG3 sticky cleanup when bit8 set; wait 0xda10025c bit0 up to 5000 ms
+("a53 restart fail" on timeout); return 2.
+
+Wake-slot store map (0x3734: d380[4*method]=irq): IRQ1->(1,0) IRQ8->(8,1)
+IRQ9->(9,2 REMOTE) IRQ10->(0xa,3 RTC) IRQ11->(0xb,4 BT) 42->(42,5 WIFI)
+46->(46,7 AUTO) 47->(47,8 CEC). IRQ prologue 0x1000084c bumps per-IRQ counters
+(0x10006178+0xbac+4n) and captures EXC_RETURN/sp (+0xc88/+0xc8c) when the
+suspend flag is set; epilogue 0x10000b48 returns to the captured context via
+0x10000a18 once working+4==0 (post-resume unwind path).
+
+### Handshake writer: ELIMINATION COMPLETE => AO wake sequencer (HW/ROM)
+
+* BL30: range scan 0x1000d000-d800 with context (catches computed `adds`, the
+  pattern the suspend fn itself uses: d380+0x80=d400): only 5 literal sites —
+  d380 x2 (store fn 0x3734 + suspend entry), d600 x3 (suspend fn). Store fn
+  reaches at most d380+40. NO other writer.
+* BL31: ZERO refs to the range — NEW tool scripts/bl31-const-scan.py
+  (mov/movk/adrp constant tracking + reg+reg addressing). The earlier adrp-only
+  scan was BLIND: BL31 builds addresses with `mov xN,#lo16; movk xN,#hi16,lsl16`
+  (proven: 0x10100680-84 builds 0xd9013f00, stored via `str x1,[x0,x2]`).
+  New scanner SANITY-PASSES: finds the known per-CPU SCPI flag writes
+  (0x1010088c, 0x10100c50, 0x10100c9c).
+* AP: cannot observe or write the block — live re-peek on .104 (ko 2aaadbb9):
+  d380/d400/d600 read high-entropy BL31-DRAM garbage => M3 view of 0x1000xxxx is
+  M3-private RAM (re-confirms 04:2x). AP writes would need mailbox cmd 0xc1
+  (handler 0x205a = generic RAM-write primitive, dst from arg block) — impossible
+  during spin 2 (cluster powered down at 0x3e0e, released only at 0x3e56).
+* Timing proof: the exit_reg stamp runs microseconds after cluster-on, long
+  before the AP can execute anything => d604 was already written when spin 2
+  released. Fleet AP never writes the descriptor (d604=0 at registration), yet
+  EXP-D observed nibble 7 => the wake ack + method come from the AO side.
+* Slot-driven classification RULED OUT: an RTC-alarm wake via IRQ10 would stamp
+  3 (slot[3]); observed 7 (AUTO) 3/3 => classification is AO-native, the wake
+  slots have NO consumer in fleet-reachable code (BL30 scan + BL31 scan negative).
+
+### CORRECTION to §12: "only NVIC9-enable missing" is WRONG
+
+Enabling NVIC9 makes the IRQ9 handler store slot[2]=9 — a slot nobody reads —
+and does NOT release spin 2 (only the AO sequencer restores DDR/clocks and writes
+d600=1/d604=method). So bl30-patch.py nvic9/full modes as designed are INSUFFICIENT
+in the no-hard-wired-line case (benign: RTC wake still works; the handler is a
+no-op for the flow). Corrected patch surface if the press round comes back DARK:
+arm the GPIO at the AO sequencer itself — candidate = set the gpio wake bit in
+0xc81000f8 (deep block writes |= 0x1f for the 5 native sources; bit identities
+unknown, sweep is a bench-only experiment with a known-good boot0 fallback).
+The 0xc1109940 bit10 ack (registration + resume paths) remains the hint that a
+gpio_intc->AO line exists at the sequencer level — press round arm0 is still the
+first gate and now has a sharper instrument: the PRE/POST 0xc1109940 diff.
+
+### Patched-blob static verification (both modes)
+
+Byte diff vs fleet original: EXACTLY the 3-B redirect at 0x10003de2 (bl 0x3cf4 ->
+bl 0x10005d60) + cave at 0x10005d60 (nvic9: 14 B = push/bl REG/bl NVIC_Enable(9)/pop;
+full: 60 B = EDGE_POL 0xc1109880=0x20002, PIN_SEL0 0xc1109884=0x73a, FILTER
+0xc110988c=0x70 writes + same tail; literal pool verified). No other byte differs.
+NOTE: per §13 correction these blobs are NOT the final patch form — keep as tooling
+proof only until the press round verdict.
+
+Tool fixes this tick: bl30-callers.py took the p212 blob path as argv[1] by hardcode
+— now `<blob|p212> <hexaddr>` (same wrong-blob-silent class as §12).

@@ -57,6 +57,26 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 09:0x): boards unchanged (.136/.197 DARK,
+   .104/.178 UP old-vrtc-ko-live suspend-refused) — critical path unchanged:
+   .136 return → V=1024 rung → press rounds. **SUSPEND-FN FULL DECODE + HANDSHAKE
+   WRITER CLOSED (this tick, docs §13): the [0x1000d600]=1/d604=method writer is
+   the AO wake sequencer (HW/ROM) — proven by elimination with a NEW validated
+   tool (scripts/bl31-const-scan.py: mov/movk constant tracking; the old adrp-only
+   BL31 scan was blind — BL31 builds addresses via movk pairs; sanity-passes on
+   the known 0xd9013f00 writes) + BL30 range scan w/ computed-adds context + live
+   re-peek .104 (d380/d400/d600 = BL31 DRAM garbage: M3-private, AP-unobservable).
+   Full suspend-fn narrative decoded (spin1=d600==0 AP handoff, deep block incl
+   AO wake-enable 0xc81000f8|=0x1f, spin2=d600==1 wake ack, exit_reg stamp =
+   d604<<28 — EXP-D mechanism complete). CORRECTION to §12: NVIC9-enable patch
+   modes are INSUFFICIENT if no hard-wired line — wake slots have no consumer
+   (RTC-via-slot would stamp 3, observed 7=AUTO 3/3); only the AO sequencer
+   restores DDR + writes the handshake. IF-DARK patch target moves to arming the
+   gpio bit in 0xc81000f8 (bench-only sweep, known-good boot0 fallback). Both
+   patched blobs statically verified (3-B redirect + cave exact, disasm clean) —
+   kept as tooling proof, NOT final form. bl30-callers.py de-hardcoded (now
+   takes blob path). Press round arm0 unchanged as first gate; its 0xc1109940
+   PRE/POST diff is now the hard-wired-line arbiter with sharper meaning.**
 ## CURRENT BLOCKER (revised 2026-12-13 08:2x): boards unchanged (.136/.197 DARK,
    .104/.178 UP old-vrtc-ko-live suspend-refused) — critical path unchanged:
    .136 return → V=1024 rung → press rounds. **FLEET-BLOB RE-ANCHOR + BL30 PATCH
@@ -1458,6 +1478,43 @@ stage-1 rerun w/ uart-stamp.py.
    NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first;
    .197 power cycle → stage-1 rerun w/ uart-stamp.py; user decision on BL30-patch
    scope if press round comes back DARK (tooling now ready either way).
+
+## TICK 2026-12-13 08:3x→09:0x (.104/.178 UP old-vrtc-ko suspend-refused, .136/.197
+   dark — ping sweep at tick start, no power cycle): board-independent —
+   **§13 DELIVERED: fleet suspend-fn fully decoded + §12 residual-risk-1 CLOSED
+   (handshake writer = AO wake sequencer, elimination-proof) + §12 PATCH-SURFACE
+   CORRECTION.**
+  - Decoded the FLEET suspend fn 0x10003d9c end-to-end (all callees): two-spin
+    handshake protocol — spin1 waits d600==0 (AP handoff ack), deep block
+    (A53 reset hold 0xc883c174, clk mask 0xc1104484, **AO wake-enable
+    0xc81000f8 |= 0x1f**, DDR self-refresh w/ WFE @0x355a, cluster down
+    0xc883c040 bit30), spin2 waits d600==1 (wake ack), then resume re-arm
+    0x383c + cluster-up + A53 release + exit_reg stamp = (*d604 & 0xf)<<28
+    (EXP-D mechanism now complete) + 5 s AP-ack wait ("a53 restart fail").
+    Wake-slot store map fully enumerated (d380[4*method]=irq: 9→REMOTE,
+    0xa→RTC, 46→AUTO, 47→CEC, 42→WIFI, 8/0xb/1→CHARGING-class); IRQ2 = SCPI
+    doorbell enabled at suspend tail; prologue/epilogue context-capture unwind
+    path decoded (0x1000084c/0x10000b48/0x10000a18).
+  - HANDSHAKE WRITER hunt CLOSED by elimination: BL30 range scan w/ computed-adds
+    context (only 5 literal sites in d000-d800, all suspend-fn/store-fn); BL31
+    ZERO refs — via NEW tool scripts/bl31-const-scan.py after discovering the
+    adrp-only scan class was BLIND on BL31 (it builds addresses with mov/movk
+    pairs — proven on the known 0xd9013f00 per-CPU SCPI flag writes; new scanner
+    sanity-passes 3/3); AP-unobservable (live re-peek .104: d380/d400/d600 =
+    BL31-DRAM garbage ⇒ M3-private RAM; mailbox 0xc1 write primitive needs a
+    live AP, impossible during spin2); stamp-timing proof (µs after cluster-on).
+  - CONSEQUENCE (corrects §12): the NVIC9-enable patch modes are INSUFFICIENT
+    without a hard-wired line — slots have no consumer (RTC-via-slot would stamp
+    3; observed 7=AUTO 3/3 ⇒ AO-native classification). IF-DARK patch target =
+    arm the gpio wake bit in 0xc81000f8 (bit identities unknown → bench sweep
+    with known-good boot0 fallback). Patched blobs statically verified (exact
+    3-B redirect + cave disasm both modes) — tooling proof, not final form.
+  - TOOL FIX: bl30-callers.py was p212-hardcoded (silent wrong-blob class, §12
+    lesson) — now takes <blob|p212> as argv[1].
+  NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first
+  (0xc1109940 PRE/POST diff = hard-wired-line arbiter); .197 power cycle →
+  stage-1 rerun w/ uart-stamp.py; user decision on BL30-patch scope (now with
+  the 0xc81000f8 correction) if press round DARK.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
