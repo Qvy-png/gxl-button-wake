@@ -979,3 +979,84 @@ now arbitrates only (a) the live PIN_SEL-clear confirmation (0x73a→0x0 peek) a
 (b) with a patched boot, whether slot 2 has a consumer (full) or seqemu stamp
 carries the wake. Patch decision matrix simplified: seqemu = no consumer
 dependency, no IRQ9-wiring doubt, emulation-proven end-to-end.
+
+## §22 — 2026-12-13 14:0x tick: BL301 DECRYPTED = the scp_task app — §13 handshake-writer CORRECTED, §16 "HW comparator" CORRECTED, alarm rate model rebuilt
+
+The §13 elimination proof ("handshake writer = AO wake sequencer HW/ROM") scanned
+BL30 and BL31 only — the fleet FIP's **bl301 entry was never decrypted**. It is now:
+`gxlimg -t bl3x -d bl301.enc` → 8704 B Cortex-M3 image, md5 1541101dbbc034987ca59696e75e2612
+(kept at ~/re-blobs/gxl-bl30/bl301-fleet.bin, out of git per blob policy).
+Strings `exit_reason:0x`, `pwr_key=`, `CEC cfg:0x` live HERE, not in bl30 — the
+EXP-G stage-1 UART line was bl301 output. Attribution in §13 was wrong.
+
+**Identity: bl301 == compiled GXL scp_task** (the §21 Stane1983 source, cached at
+~/.hermes/cache/scratch/gxl-uboot/arch/arm/cpu/armv8/gxl/firmware/scp_task +
+board/amlogic/gxl_p281_v1/firmware/scp_task). Binary↔source match is exact:
+- detect_key prologue @0x1404: `time_out=readl(AO_DEBUG_REG2=0xc81000a8);
+  time_out_ms=time_out*100; if(!=0) wakeup_timer_setup()` — the `muls r4,r3,#100`
+  at 0x140c == pwr_ctrl.c:189.
+- wakeup_timer_setup @0x3f4: TIMER_MUX |= 0x11003, TIMERA=10 == source lines
+  168-177 bit-exact (comment: "1ms resolution", "10ms generate an interrupt").
+- Slot consumption loop @0x1440-0x1518: checks irq slots vs NVIC numbers —
+  CEC(45)@d398, TIMERA(1)@d380, IR_DEC(42)@d394, AO_GPIO0(46)@d39c, GPIO0(8)@d384;
+  consume = store 0xFFFFFFFF; wfi at 0x1512 when no reason. Fleet blob has NO
+  ETH_PHY(23) branch (p281 source does) — minor board-file drift, irrelevant here.
+
+**CORRECTION 1 — the d600/d604 handshake writer is bl301's secure_task, not HW/ROM.**
+config.h: SECURE_TASK_RESPONSE_MEM_BASE=0x1000D600, TASK_RESPONSE_OFFSET=0x200;
+user_task.c secure_task(): on COMMAND_SUSPEND_ENTER → enter_suspend(state) →
+`*pcommand=0; *response=RESPONSE_SUSPEND_LEAVE(1); resume_param->method=resume_data.method`
+— i.e. writes d600=1 + d604=method when detect_key RETURNS. That is exactly the
+spin2 release §13 attributed to an unobservable "AO sequencer". The elimination
+proof simply missed the second blob. Also: "process command 00000006" =
+COMMAND_SUSPEND_ENTER dispatch (dbg_print in secure_task) — re-confirms §7.
+Architecture: bl30 = low-level sequencer (deep block, spin1/spin2, exit_reg stamp);
+bl301 = task app (secure/high/low tasks; detect_key WFI loop IS the live suspend
+state of the M3). The two cooperate via the d400/d600 share-mem blocks.
+
+**CORRECTION 2 — the VRTC countdown is NOT a hardware comparator (§16 verdict
+"countdown consumer = HW comparator" DEAD).** Consumer = bl301 detect_key
+software loop: reads AO_DEBUG_REG2 at detect_key ENTRY (before wfi loop), counts
+time_out*100 TIMERA ticks, fires AUTO_WAKEUP(7) at zero. Explains at once:
+reg static while awake (nobody counts outside detect_key), pre-write latches
+(read happens at entry), exit nibble always 7 for alarms (AUTO, not RTC — EXP-D
+3/3), and IRQ_VRTC has no branch at all on GXL (the C4/G12A Armbian patch 0002
+added exactly this missing branch there).
+
+**RATE MODEL (replaces M2/M4 family):** freeze(V) = V × 100 × tick, tick = TIMERA
+period at reload 10, timebase mux bits[1:0]=3. Candidate ticks: 107 µs
+(24MHz/256) → V=8: 85 ms; **1 ms → V=8: 0.8 s**; 10 ms (source comment) → 8 s.
+Fitting ALL data: V=8 span 1.046 s ⇒ tick≈1 ms (overhead ~0.25 s); V=32768 DARK
+at +500 s ⇒ tick≥128 ms?? — NO single tick fits both unless T1 holds:
+AO_DEBUG_REG2 field width 15-bit ⇒ V=32768 parses 0 ⇒ never fires (readback
+proved the WRITE; a 15-bit FIELD would still read back 0x8000 only if the write
+lands in a wider storage — the 1048576 readback on .104 shows bits≥20 writable,
+so T1-as-register-width is WEAKENED; T1-as-parse-limit inside detect_key is
+impossible (u32 math). NEW leading theory T3: TIMERA counter width — reload 10
+counts UP to 2^16 or 2^32 overflow? If TIMERA is 16-bit count-up-to-overflow,
+period=(65536-10)/rate — changes arithmetic but not the rung logic.)
+**V=1024 rung predictions (updated): ~103 s @1 ms, ~11 s @107 µs, ~1024 s @10 ms
+— all wake-safe, all discriminate; rung stays the arbiter, .136 still the board.**
+
+**PRESS-ROUND MEANING (sharpens §21):** arm0 DARK is now SOURCE-PROVEN (no
+irq[IRQ_GPIO1] branch in the fleet detect_key — the exact C4-VRTC-bug class),
+not merely predicted. The press round's remaining jobs: PIN_SEL 0x73a→0x0 live
+confirm + TIMERB/0x9948 CBUS-liveness witness + (bonus) the V=8-span journal
+re-read on .136 return.
+
+**NEW PATCH DESIGN (bl301-native, supersedes seqemu as the recommended form):**
+add the missing branch to detect_key instead of faking the handshake:
+1. bl30 suspend-entry cave (existing full-mode plumbing): after REG_FN clears
+   PIN_SEL0 — re-write PIN_SEL0=0x73a + EDGE_POL=0x20002 + FILTER, NVIC_CLR(9)+
+   NVIC_EN(9). (Blob boot0-button-full already carries REG→gpio→CLR→EN order.)
+2. bl301 detect_key patch: at loop top (0x1440 region), check `[d388]==9` →
+   store 0xFFFFFFFF → exit_reason=2 (REMOTE) — native path: print, response
+   write, full BL30 resume sequence, exit_reg nibble 2. Cave space: bl301 tail
+   has ≥64 B of zeros (file end 0x21c0-0x2200) + Thumb branch relays; the loop
+   already has an unused fall-through slot at the IR branch tail.
+   Advantage over seqemu: no d600-semantics assumption, wake flows through the
+   SAME code path the timer wake uses (proven live 3/3), and gxl-ao-wake's
+   resume-half then synthesizes KEY_POWER on nibble 2 (mask 0x44 already set).
+   NOT yet implemented — design recorded; bl30-patch.py gains a bl301 mode next.
+Tools: scripts/bl301-scan.py (literal+const-tracking scan), scripts/bl301-xref.py
+(Thumb ldr-literal xref + function dump) — both tracked this tick.

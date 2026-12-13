@@ -57,6 +57,30 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 14:0x): boards unchanged (.136/.197 DARK —
+   no power cycle; .104/.178 UP refuse-safe) — critical path unchanged: .136
+   return → V=1024 rung → press rounds. **§22 DELIVERED — BL301 DECRYPTED (the
+   fleet FIP's second M3 blob, never scanned before): bl301 == compiled GXL
+   scp_task (Stane1983 source, bit-exact match incl. exit_reason print +
+   wakeup_timer_setup). TWO §-level CORRECTIONS: (1) the d600/d604 handshake
+   writer is bl301 secure_task's response write after detect_key returns —
+   §13's "AO sequencer HW/ROM" was a scan miss, config.h proves
+   SECURE_TASK_RESPONSE_MEM_BASE=0x1000d600; (2) the VRTC countdown is NOT a HW
+   comparator (§16 DEAD) — bl301 detect_key SOFTWARE-counts readl(AO_DEBUG_REG2)
+   ×100 ticks of CBUS TIMERA (reload 10) → AUTO_WAKEUP(7): explains static-awake
+   reg, pre-write latch, nibble-7 3/3, and why GXL has no IRQ_VRTC branch at all
+   (same bug Armbian patched on C4/G12A). Rate model rebuilt: freeze=V×100×tick;
+   V=1024 rung predictions 11 s/103 s/1024 s (tick 107µs/1ms/10ms) — all safe,
+   all discriminating. PRESS-ROUND: arm0 DARK now SOURCE-PROVEN (fleet detect_key
+   has NO irq[IRQ_GPIO1==9] branch — button slot never consumed); round's jobs
+   shrink to PIN_SEL peek + TIMERB witness + V=8 journal re-read. NEW PATCH
+   DESIGN (recommended over seqemu): bl301 detect_key gains the missing
+   irq[2]==9→REMOTE branch (cave in bl301 tail zero-pad) + existing bl30 full
+   cave (PIN_SEL re-arm + NVIC9 EN) = wake flows the SAME native path as the
+   proven timer wake; gxl-ao-wake nibble-2 synthesis already staged. bl301
+   plaintext blob ~/re-blobs/gxl-bl30/bl301-fleet.bin (md5 1541101d, out of git);
+   NEW tracked tools scripts/bl301-scan.py + bl301-xref.py. No board state
+   changed. Was:
 ## CURRENT BLOCKER (revised 2026-12-13 13:4x): boards unchanged (.136/.197 DARK —
    no power cycle; .104/.178 UP refuse-safe) — critical path unchanged: .136
    return → V=1024 rung → press rounds. **§21 DELIVERED — VENDOR GXL M3 SUSPEND
@@ -2047,6 +2071,43 @@ power cycle → stage-1 rerun w/ uart-stamp.py; BL30-patch scope user decision.
 NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first
 (arm6 now understood as CEC control); .197 stage-1 rerun w/ uart-stamp.py;
 BL30-patch scope user decision (seqemu = recommended form).
+
+## TICK 2026-12-13 13:5x→14:1x (.104/.178 UP refuse-safe, .136/.197 dark — ping
+   sweep at tick start, no power cycle): board-independent — **§22 DELIVERED:
+   BL301 DECRYPTED — the fleet FIP's second M3 blob was the blind spot in the
+   §13 elimination proof (docs/bl30-re-findings.md §22).**
+   - `gxlimg -t bl3x -d bl301.enc` → 8704 B Cortex-M3 image (md5 1541101d,
+     ~/re-blobs/gxl-bl30/bl301-fleet.bin, out of git). Identity: it IS the
+     compiled GXL scp_task from the §21 source tree — detect_key, the
+     `time_out*100` alarm math, wakeup_timer_setup (TIMER_MUX|=0x11003,
+     TIMERA=10) all bit-exact vs gxl_p281_v1 pwr_ctrl.c. The `exit_reason:0x`
+     UART line = bl301 output (attribution fix).
+   - HANDSHAKE WRITER FOUND: config.h SECURE_TASK_RESPONSE_MEM_BASE=0x1000d600 +
+     user_task.c secure_task writes *response=1 + method after detect_key
+     returns ⇒ §13's "AO sequencer HW/ROM" conclusion CORRECTED — the writer is
+     bl301 software, via d400/d600 share-mem task protocol. Full M3 architecture
+     now source-visible: bl30 = power sequencer + spin waits; bl301 = task app
+     (detect_key WFI loop = the live suspend state).
+   - VRTC MODEL REBUILD: countdown = bl301 software count of AO_DEBUG_REG2×100
+     CBUS-TIMERA ticks (§16 "HW comparator" DEAD). No IRQ_VRTC branch exists on
+     GXL at all — RTC wake IS the AUTO(7) path (nibble 7 3/3 finally explained).
+     Rate: freeze(V)=V×100×tick; tick candidates 107 µs/1 ms/10 ms → V=1024 rung
+     predicts 11 s/103 s/1024 s (all wake-safe). V=8→1.046 s span best fits 1 ms
+     (unit ≈100 ms — kernel "seconds" fire 10× early: candidate upstream finding
+     once the rung pins it).
+   - PRESS ROUND: arm0 DARK now SOURCE-PROVEN (no irq[IRQ_GPIO1]==9 consumer in
+     fleet detect_key — exact C4/G12A VRTC-bug class Armbian already patches).
+   - NEW PATCH DESIGN (bl301-native, recommended over seqemu): add the missing
+     detect_key branch (cave in bl301 tail zero-pad) + existing bl30 full cave
+     (PIN_SEL re-arm + NVIC9 CLR/EN) → wake runs the SAME native path as the
+     proven timer wake; gxl-ao-wake nibble-2 KEY_POWER synthesis already staged.
+     bl30-patch.py bl301 mode = next board-independent tick's work.
+   - TOOLING: scripts/bl301-scan.py + scripts/bl301-xref.py tracked (literal +
+     const-tracking scan; Thumb ldr-literal xref/function dump).
+   NEXT: unchanged — .136 power cycle → V=1024 rung (predictions updated §22) →
+   press-battery arm0-first; .197 stage-1 rerun w/ uart-stamp.py; BL30/BL301
+   patch scope user decision (bl301-native branch patch now the recommended form).
+
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
