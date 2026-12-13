@@ -57,6 +57,19 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 07:1x): boards unchanged (.136/.197 DARK,
+   .104/.178 UP old-vrtc-ko-live suspend-refused) — critical path unchanged:
+   .136 return → V=1024 rung → press rounds. **BL30 MAILBOX-ENTRY TRACE CLOSED
+   (docs §10): the suspend descriptor is NEVER written by anyone — BL30 exhaustive
+   literal scan (new scripts/bl30-lit-scan.py) shows only the suspend fn touches
+   0x1000d600; BL31's 0xc1 RAM-WRITE and 0xc3 wake-source wrappers have ZERO callers;
+   SYSTEM_SUSPEND handler = STATUS_REG1 RMW + cmd8 + per-CPU SCPI flag + WFI; AO NVIC
+   IRQ9 never enabled at init. ⇒ BL30 arms NOTHING per-suspend; RTC-only wake fully
+   explained. PRESS ROUND PREDICTION: arm0 DARK unless a hard-wired gpio_intc→AO wake
+   line exists (0xc1109940-bit10 ack hints one does) — press round is still the arbiter.
+   IF DARK: only remaining button path = BL30 binary patch (plaintext in FIP, gxlimg
+   repack pipeline exists; inject NVIC9-enable/arm-fn call at suspend entry) — NEW
+   SCOPE, user decision. New tool tracked: scripts/bl30-lit-scan.py.**
 ## CURRENT BLOCKER (revised 2026-12-13 07:0x): boards unchanged (.136/.197 DARK,
    .104/.178 UP old-vrtc-ko-live suspend-refused) — critical path unchanged:
    .136 return → V=1024 rung → press rounds. **BL31 SUSPEND PATH + OPS TABLE
@@ -1315,6 +1328,34 @@ stage-1 rerun w/ uart-stamp.py.
    NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery (arm0 first
    now that arm2/arm6 are known-inert); BL30 mailbox-entry trace queued for the
    next board-independent tick.
+
+## TICK 2026-12-13 07:1x→07:3x (.104/.178 UP old-vrtc-ko suspend-refused, .136/.197
+   dark — ping sweep at tick start + recheck at end, no power cycle): board-independent —
+   **BL30 MAILBOX-ENTRY TRACE COMPLETE (docs/bl30-re-findings.md §10): the wake
+   descriptor is NEVER written — hard negative, three converging scans.**
+   - NEW tracked tool `scripts/bl30-lit-scan.py`: exhaustive pc-relative literal-VALUE
+     scan (catches the `ldr.w` forms bl30-dis.py xref missed — the class of miss that
+     made §6.5 misreport the spin target). Proof: only the suspend fn references
+     0x1000d600/d604 in the whole BL30 image; spin target at 0x52ce IS the wait flag.
+   - BL31 mailbox wrapper cluster 0x10100e40-0x10101390 decoded: 0xc1=BL30-RAM WRITE
+     (@0x10100ff4, ZERO callers + zero pointer refs via pointer-scan), 0xc2=READ
+     (8 callers, all state polls), 0xc3=wake-source transfer (@0x10101190, ZERO
+     callers — vendor push path dead in fleet BL31). SYSTEM_SUSPEND handler
+     @0x1010074c: STATUS_REG1(0xda10001c) RMW → cmd8/byte0 → per-CPU SCPI flag
+     0xd9013f00+16·core (@0x1010066c) → WFI. Nothing else.
+   - NVIC census: init enables {32,33,34,49,52} + suspend-tail IRQ2 + resume re-arms
+     {42,45,23}; IRQ9 (REMOTE/ch1) ONLY via descriptor-gated arm fn 0x4fb4 → never runs.
+   - CONSEQUENCE: descriptor all-zero at every registration ⇒ BL30 arms nothing per
+     suspend; RTC/AUTO-only wake is now fully explained (VRTC expiry is hardware).
+     §9 trichotomy collapses to branch (d): no REMOTE entry exists. Press-round
+     prediction recorded: arm0 DARK unless a hard-wired gpio_intc→AO wake line exists
+     (0xc1109940 bit10 ack = surviving crack, hardware question only the press round
+     can settle). If DARK: remaining path = BL30 binary patch (plaintext blob, fleet
+     already has gxlimg repack pipeline; inject NVIC9+arm at suspend entry) — NEW
+     SCOPE flagged for user decision, NOT started.
+   NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first
+   (prediction on record: DARK w/o hard-wired line); .197 power cycle → stage-1
+   rerun w/ uart-stamp.py.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)

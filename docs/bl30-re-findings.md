@@ -295,3 +295,53 @@ ch1←7 is already our button):
 Verdict key for press-battery arm2 round (extends §8): nibble=2 + wake = WIN;
 nibble≠2 + PIN_SEL0 delta = branch (b) clobber (fix: none AP-side — switch to arm6);
 nibble≠2 + no delta = branch (a) or SMC-dead (distinguish via arm6 round).
+
+## §10 — Mailbox-entry trace COMPLETE: the descriptor is NEVER written by anyone (2026-12-13 07:1x tick)
+
+The §6.5 open question ("what fills the descriptor between memset and registration?")
+is now CLOSED with a hard negative, via three converging scans:
+
+1. **BL30 exhaustive literal scan** (new tool `scripts/bl30-lit-scan.py` — finds EVERY
+   pc-relative load resolving to a target VALUE, incl. the `ldr.w` forms bl30-dis.py
+   xref missed): the ONLY code sites referencing 0x1000d600/d604 are inside the suspend
+   fn itself (0x528e memset, 0x52ce wait-spin, 0x5336 wake-spin, 0x5356 bitmask read).
+   No other function in the entire BL30 image touches the descriptor block.
+   (Side-fix: the 0x52ce spin target IS 0x1000d600 — literal pool at 0x5454; §6.5 stands.)
+2. **BL31 mailbox primitive wrappers fully decoded** (region 0x10100e40-0x10101390):
+   - cmd 0xc1 wrapper @0x10100ff4 = BL30-RAM WRITE (pushes ≤0x1fc-byte buffer via arg
+     block, cmd |= subfield<<20). **ZERO callers, ZERO pointer refs in the whole image.**
+   - cmd 0xc2 wrapper @0x10101090 = BL30-RAM READ (8 callers — all state polls:
+     {0,1}, {0x78,8}, {0x24,0xc} offsets; none near the suspend path).
+   - cmd 0xc3 wrapper @0x10101190 = the wake-source transfer to 0x100092d0 (4 words).
+     **ZERO callers** — the vendor "push wake sources" path is dead code in the fleet BL31.
+   - BL31 SYSTEM_SUSPEND handler @0x1010074c decoded end-to-end: RMW AO 0xda10001c,
+     send system-cmd 0 (mailbox cmd 8 byte0 → BL30 ring), per-CPU SCPI flag write
+     0xd9013f00+16·core (fn 0x1010066c), WFI. Nothing else — no descriptor, no flag clear.
+3. **NVIC census**: NVIC_EnableIRQ(0x10000790) call sites = init enables {32,33,34,49,52}
+   + suspend-tail IRQ2 + resume re-arms {42,45,23} + the §7 arm fn. **IRQ9 (REMOTE/ch1)
+     is NEVER enabled except via descriptor-driven 0x4fb4** — which never runs for REMOTE
+     because the entry loop sees count=0/bitmask=0.
+
+**VERDICT: at registration time the descriptor is all zeros on every fleet suspend.**
+BL30 arms NOTHING from it; the §9 trichotomy collapses to a fourth branch (d):
+no REMOTE entry exists at all. The +10 PIN_SEL mystery is moot for the SMC story
+(and the arm2/arm6 rounds' SMC component was already known inert from bl31 §6).
+
+**How RTC wake still works with a zero descriptor** (consistency check): the VRTC
+countdown is pure hardware (BL30 never touches 0xa8 — §5); its expiry is the AO
+AUTO event that drives the resume path regardless of NVIC9/45 state — matches every
+field observation (only-RTC-wakes, exit_reg nibble 7 = AUTO on 3/3 EXP-D runs).
+
+**Button-wake consequence (major, pre-press-round prediction):**
+- Press round arm0 (pure EXP-A) is predicted **DARK**: GPIOAO_7 edge sets gpio_intc
+  ch1 STATUS (PIN_SEL/EDGE_POL are mainline-armed and AO-powered) but AO NVIC9 is
+  disabled → BL30 never sees it. The one surviving crack is a HARD-WIRED gpio_intc
+  wake line into the AO power block (the §7 fixed-branch 0x80→0xc1109940-bit10 ack
+  hints one exists — a latched wake REQUEST that needs no NVIC). Static RE cannot
+  settle HW wiring; the press round remains the arbiter, now with a sharp prediction.
+- If DARK as predicted, the ONLY remaining button-wake path is **patching BL30
+  itself**: bl30.bin is plaintext in the FIP and the fleet already repacks boot0 via
+  gxlimg — a minimal patch is NVIC_EnableIRQ(9) + EDGE_POL/PIN_SEL ch1 arm injected
+  at suspend entry (arm fn 0x4fb4(9,7,3) already exists in-image; call-site stub
+  space: the suspend fn has a nop at 0x5452 + literal-pool repurposing). This is a
+  NEW SCOPE decision for the user — firmware surgery on the boot chain.
