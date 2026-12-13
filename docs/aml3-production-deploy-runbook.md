@@ -25,14 +25,18 @@ Internal pull-up comes from the DTB (`bias-pull-up` on GPIOAO_7), no external re
    is NOT how you verify — check `dmesg | grep 'alarm armed at set time'` after an
    `rtcwake -m no -s 60`).
 3. Wake driver (ONLY after EXP verdict):
-   - EXP-A passes (BL30 watches AO GPIO unconditionally): no ko needed at all —
-     gpio-keys + wakeup-source DTB already on disk is the whole stack.
-   - EXP-B passes: fold `dt/ao-wake-snippet.dtsi` into the board DTS (rouge tree
-     archive dt/ + repo dt/ — BOTH, they are synced as of 2026-12-12 19:4x),
-     rebuild DTB (`make ARCH=arm64 CROSS_COMPILE= amlogic/meson-gxlx2-s905w-q96x-rouge.dtb`
-     in the rouge worktree), deploy to /usr/lib/linux-image-*/amlogic/ AND
-     /boot/dtb*/amlogic/, install artifacts/gxl-ao-wake.ko (md5 52dcef9c)
-     into /usr/lib/modules/$(uname -r)/extra/ + depmod.
+   - Press round wakes (nibble 2 or 6): the wake edge is still eaten by BL30
+     while the GIC is dead ⇒ install the RESUME key-synthesis half: fold
+     `dt/ao-wake-snippet.dtsi` into the board DTS (rouge tree archive dt/ +
+     repo dt/ — BOTH, they are synced as of 2026-12-12 19:4x),
+     rebuild DTB (`scripts/build-dtb.sh`), deploy to /usr/lib/linux-image-*/amlogic/ AND
+     /boot/dtb*/amlogic/, install artifacts/gxl-ao-wake.ko (md5 6bd47964)
+     into /usr/lib/modules/$(uname -r)/extra/ + depmod. Set
+     `amlogic,wake-nibbles` to BIT of the observed nibble.
+   - Press round DARK: no DTB/ko combo can arm the wake (no AP-callable SMC
+     exists, BL30 descriptor never written) — remaining path = BL30 seqemu
+     blob patch (docs/bl30-re-findings.md §14c/§15), NEW SCOPE user decision.
+     The gxl-ao-wake resume half is needed in BOTH outcomes.
 4. `apt-mark hold linux-image-edge-meson64 linux-dtb-edge-meson64` — ALREADY SET
    on rouge-c (2026-12-10 clobber recovery); re-verify, an apt upgrade re-ships
    stock DTBs and re-enables the 1632 boost → hard hang.

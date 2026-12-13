@@ -37,28 +37,28 @@ Physical how-to for the user (pinout, gesture, safety): `docs/button-test-guide.
 RECOMMENDED ORDER once a board is up: first-boot → deploy+reboot → accept-vrtc →
 `FORCE=1 scripts/exp-g.sh <ip> --prewrite 1024` (pins the tick rate: T1 ⇒ fires
 ~128 s; T2 ⇒ dark — run user-present) → THEN EXP-A/B press rounds with WAIT=60.
-TURNKEY: `scripts/press-battery.sh <ip> 60` runs the whole arm2|arm6|arm0 battery
+TURNKEY: `scripts/press-battery.sh <ip> 60` runs the whole arm0|arm2|arm6 battery
 (one suspend per round, FROZEN prompt per press, per-round verdict + abort gates) —
 preferred over driving exp-ab.sh rounds by hand.
 (The old `exp-f-prod 60` gate is superseded: a plain 60 s alarm = ~7.5 s wake
 under the tick model, it validates nothing about long alarms anymore.)
 
-## 2. EXP-A (naked suspend, no SMC) — does BL30 watch AO GPIO unconditionally?
-`scripts/deploy-test-ko.sh <ip>` then on-board: `sh /root/exp-ab.sh 0 60`
-(prior DROPPED 2026-12-13 per BL30 RE: no unconditional AO-GPIO watch evidence;
-power-key is a dedicated IRQ — run this round LAST, it is the cheap control.)
-- Wakes on press → done: arming unnecessary; skip EXP-B, go to §5 forensics.
-- Stays asleep till backstop → EXP-B.
+## 2. EXP-A (naked suspend, no SMC) — PRIMARY round now `sh /root/exp-ab.sh 0 60`
+ORDER REVERSED 2026-12-13 (BL31 RE §6 + BL30 RE §10): NO AP-callable SMC arms
+any wake source (0x82000042 = STATUS_REG3 bit-8 boolean; BL30 wake descriptor
+0x1000d600 is never written by anyone) ⇒ arm2/arm6 SMC component is INERT and
+every press round is pure EXP-A semantics. arm0 = does a physical edge wake
+the box at all (hard-wired gpio_intc→AO line or nothing).
+- Wakes on press → done: arming unnecessary; go to §5 forensics, note the
+  exit nibble (feeds gxl-ao-wake's wake-nibbles mask).
+- Stays asleep till backstop → the only remaining button path is the BL30
+  seqemu blob patch (docs/bl30-re-findings.md §14c/§15) — NEW SCOPE, user
+  decision; EXP-B as "does SMC arming help" is CLOSED.
 
-## 3. EXP-B (SMC-armed) — PRIMARY variant now `sh /root/exp-ab.sh 2 60` (arm2)
-arm2 = ko `ir_arm` (PIN_SEL mux ch1←input7 + EDGE_POL falling + unlock) then
-SMC 0x82000042 reason 2 (REMOTE ↔ AO IRQ9 ↔ gpio_intc channel 1 — H-IR, see
-docs/bl30-re-findings.md §7; GPIOAO_7 IS the vendor IR line).
-Fallback `sh /root/exp-ab.sh 6 60`: arm = SMC reason 6 (POWER_KEY_WAKEUP →
-dedicated AO IRQ45 pad, likely unwired to GPIOAO_7), issued at `arm` write AND
-again at PM_SUSPEND_PREPARE (one-shot re-issue covers both BL30 latch readings).
-- Wakes (nibble 2 or 6) → arming interface confirmed; proceed to final driver design.
-- No wake on either → last unknown is BL31's SMC→descriptor mapping (encrypted).
+## 3. EXP-B — CLOSED NEGATIVE 2026-12-13 (BL31 RE §6: no wake-arm SMC exists)
+arm2 still carries one REAL write delta: ko `ir_arm` (PIN_SEL mux ch1←input7
++ EDGE_POL falling) — run it as the second round only to capture whether the
+PIN_SEL mux changes anything; arm6 is a pure control round.
 
 ## 4. EXP-C — DEAD 2026-12-13 (BL30 RE §7: never references the AO mirror
 0xc8109880; GPIO wake rides the CBUS gpio_intc block mainline already drives).

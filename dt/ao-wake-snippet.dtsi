@@ -1,25 +1,29 @@
 / {
 	/*
 	 * gxl-ao-wake production driver node (src/gxl-ao-wake).
-	 * NOT yet folded into the live board DTS — the driver's arming path
-	 * awaits EXP-A/B/C verdicts on a live bench. When the verdict is in:
+	 * NOT yet folded into the live board DTS — whether a physical press
+	 * wakes the box at all is settled by the press round (arm0). The
+	 * driver's job is the resume half: read exit_reg, synthesize the
+	 * KEY_POWER the AO firmware ate. When the verdict is in:
 	 *   1. copy this node into meson-gxlx2-s905w-q96x-rouge.dts top-level {},
 	 *   2. rebuild dtbs, deploy per ROADMAP DTB rules,
 	 *   3. install gxl-ao-wake.ko (modules dir or insmod at boot).
 	 *
-	 * First reg entry = AO ctrl window (exit_reg 0xc810023c, VRTC alarm
-	 * 0xc81000a8). The optional SECOND entry maps the INFERRED AO gpio-irq
-	 * block 0xc81009880 — include it ONLY if EXP-C proves the block exists
-	 * and the bare SMC (EXP-B) does not latch the AO GPIO watch.
+	 * Single reg entry = AO ctrl window (exit_reg 0xc810023c). The old
+	 * optional SECOND entry (inferred AO gpio-irq mirror 0xc81009880)
+	 * is DEAD per docs/bl30-re-findings.md §7/§10 — never include it.
 	 *
-	 * wakeup-source here gates the SMC issue (device_may_wakeup); the
-	 * gpio-keys node above stays as the awake-time event path.
+	 * amlogic,wake-nibbles = bitmask of exit_reg upper nibbles treated
+	 * as button wake. Default in driver = 0x44 (BIT(2) REMOTE |
+	 * BIT(6) POWER_KEY); the press round pins which one the AO
+	 * sequencer actually stamps. No wakeup-source property: the
+	 * removed SMC-arm half was its only consumer.
+	 * The gpio-keys node stays as the awake-time event path.
 	 */
 	ao-wake {
 		compatible = "amlogic,gxl-ao-wake";
 		reg = <0x0 0xc8100000 0x0 0x400>;
-		wakeup-source;
-		amlogic,wake-reason = <6>;	/* POWER_KEY_WAKEUP (vendor pm.h) */
+		amlogic,wake-nibbles = <0x44>;
 		linux,keycode = <116>;		/* KEY_POWER */
 	};
 };

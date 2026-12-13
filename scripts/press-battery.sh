@@ -2,12 +2,14 @@
 # Turnkey USER-PRESENT press battery: runs the EXP-A/B rounds back-to-back on a
 # bench board so the live session is one command + N physical presses.
 #
-# usage: press-battery.sh <ip> [wait_s] ["arm2 arm6 arm0"]
+# usage: press-battery.sh <ip> [wait_s] ["arm0 arm2 arm6"]
 #   wait_s  backstop ceiling per round (ko pre-write V=8*WAIT; fires AT OR
 #           BEFORE wait_s under the >=8Hz rate floor — early wake = invalid
 #           round, board-safe). Default 60. Ceiling 4095 (T1 15-bit field).
-#   modes   round order; default "arm2 arm6 arm0" (H-IR REMOTE first per
-#           docs/bl30-re-findings.md §7, then POWER_KEY pad, then naked EXP-A).
+#   modes   round order; default "arm0 arm2 arm6" — arm0 FIRST per BL31 RE §6
+#           (2026-12-13: no AP-callable SMC arms a wake source, so the arm2/
+#           arm6 SMC component is INERT and every round is EXP-A semantics;
+#           arm2 kept for its ir_arm PIN_SEL mux delta, arm6 as control).
 #
 # Each round = one suspend. The user shorts GPIOAO_7->GND (docs/button-test-guide.md)
 # AFTER the FROZEN prompt. Verdict key: exit nibble 2=REMOTE-wake, 6=POWER_KEY-wake,
@@ -26,9 +28,9 @@
 # stuck in suspend — needs physical power cycle; do not re-run against it).
 set -u
 
-IP=${1:?usage: press-battery.sh <ip> [wait_s] ["arm2 arm6 arm0"]}
+IP=${1:?usage: press-battery.sh <ip> [wait_s] ["arm0 arm2 arm6"]}
 WAIT=${2:-60}
-MODES=${3:-"arm2 arm6 arm0"}
+MODES=${3:-"arm0 arm2 arm6"}
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KO_MD5=2aaadbb9ac945ada8a316d1ac3d6824a   # ir_arm build (ROADMAP 05:1x ledger)
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=6 root@$IP"

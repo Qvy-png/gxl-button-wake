@@ -46,7 +46,7 @@ check "$B" 'gpio-keys'                     yes "v2 has gpio-keys"
 check "$B" 'status = "disabled"'           yes "v2 has disabled nodes (cpu-boost/ir)"
 check "$B" 'amlogic,gxl-ao-wake'           no  "v2 has NO ao-wake node"
 check "$V" 'amlogic,gxl-ao-wake'           yes "v3 has ao-wake compatible"
-check "$V" 'wakeup-source'                 yes "v3 ao-wake is wakeup-source"
+check "$V" 'amlogic,wake-nibbles'          yes "v3 ao-wake carries wake-nibbles"
 check "$V" 'linux,keycode'                 yes "v3 ao-wake carries keycode"
 # cpu-boost must be disabled in BOTH (fleet darkness guard)
 for f in "$B" "$V"; do

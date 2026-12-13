@@ -57,6 +57,14 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 11:0x): boards unchanged (.136/.197 DARK —
+   no power cycle; .104/.178 UP refuse-safe) — critical path unchanged: .136
+   return → V=1024 rung → press rounds. **KIT ALIGNED TO FALSIFIED SMC-ARM
+   (this tick): gxl-ao-wake rewritten to the resume-half ONLY (SMC arm + EXP-C
+   contingency removed per BL31 RE §6 / BL30 RE §10); ko md5 6bd47964
+   (supersedes 52dcef9c), v3 DTB rebuilt 50c893e6 (v2 bit-exact unchanged),
+   press-battery default order now arm0|arm2|arm6, runbooks rewritten
+   (EXP-B CLOSED NEGATIVE). No board touched.** Was:
 ## CURRENT BLOCKER (revised 2026-12-13 10:2x): boards unchanged (.136/.197 DARK —
    no power cycle; .178 UP refuse-safe) — **STATE CHANGE on .104: live vrtc-swap
    attempt proved IMPOSSIBLE (boot-time refcnt-1 holder, unbind leaks the device
@@ -1656,6 +1664,35 @@ stage-1 rerun w/ uart-stamp.py.
    NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first;
    .197 power cycle → stage-1 rerun w/ uart-stamp.py; .104/.178 pick up fixed
    ko at next cold boot (do NOT unbind/rmmod vrtc again).
+
+## TICK 2026-12-13 10:4x→11:0x (.104/.178 UP old-vrtc-ko suspend-refused,
+.136/.197 dark — ping sweep, no power cycle): board-independent — **KIT
+ALIGNED TO THE FALSIFIED SMC-ARM: gxl-ao-wake REWRITTEN to resume-half only.**
+- `src/gxl-ao-wake/gxl-ao-wake.c`: the SMC 0x82000042 arm half REMOVED (BL31
+  RE §6: handler = STATUS_REG3 bit-8 sticky boolean, NOT a wake-arm; and BL30
+  RE §10: wake descriptor never written by anyone) + the EXP-C AO-mirror
+  contingency REMOVED (§7 DEAD). Surviving half = exit_reg read at
+  PM_POST_SUSPEND + KEY_POWER down/up synthesis when the nibble matches
+  `amlogic,wake-nibbles` (u32 mask, default 0x44 = BIT(2 REMOTE)|BIT(6
+  POWER_KEY) — the press round pins which one the AO sequencer stamps);
+  pre_exit STALE-AMBIGUOUS snapshot kept. Needed in BOTH press outcomes:
+  the wake edge is always eaten by BL30 while the GIC is dead.
+  ko REBUILT via build-ko.sh: vermagic 7.2.15-edge-meson64 ✓, binary
+  string-verified SMC-free, md5 **6bd4796494ea18a50528ee5f0b3d0645**
+  (supersedes 52dcef9c; artifacts/ + aml3 runbook ledger updated).
+- `dt/ao-wake-snippet.dtsi` rewritten to match (wake-nibbles replaces
+  wake-reason, no wakeup-source, single reg entry); `scripts/build-dtb.sh`
+  v3 check updated accordingly and re-run: ALL PASS, v2 bit-exact vs
+  deployed (6a3f1ca4), v3 rebuilt 50c893e6 (supersedes b5485bba).
+- `scripts/press-battery.sh` default battery order → "arm0 arm2 arm6"
+  (arm0 FIRST per §6/§10; arm2 kept solely for its ir_arm PIN_SEL mux
+  delta, arm6 = control round). `docs/exp-runbook.md` §2/§3 rewritten:
+  EXP-A is the primary round, EXP-B CLOSED NEGATIVE (with the residual
+  ir_arm note). `docs/aml3-production-deploy-runbook.md` step 3 rewritten
+  around the press verdict (wakes → resume-synthesis stack; DARK → BL30
+  seqemu is the only remaining path, NEW SCOPE user decision).
+NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first;
+.197 power cycle → stage-1 rerun w/ uart-stamp.py.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
