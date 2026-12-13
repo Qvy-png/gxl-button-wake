@@ -37,26 +37,31 @@ Physical how-to for the user (pinout, gesture, safety): `docs/button-test-guide.
 RECOMMENDED ORDER once a board is up: first-boot → deploy+reboot → accept-vrtc →
 `FORCE=1 scripts/exp-g.sh <ip> --prewrite 1024` (pins the tick rate: T1 ⇒ fires
 ~128 s; T2 ⇒ dark — run user-present) → THEN EXP-A/B press rounds with WAIT=60.
+TURNKEY: `scripts/press-battery.sh <ip> 60` runs the whole arm2|arm6|arm0 battery
+(one suspend per round, FROZEN prompt per press, per-round verdict + abort gates) —
+preferred over driving exp-ab.sh rounds by hand.
 (The old `exp-f-prod 60` gate is superseded: a plain 60 s alarm = ~7.5 s wake
 under the tick model, it validates nothing about long alarms anymore.)
 
 ## 2. EXP-A (naked suspend, no SMC) — does BL30 watch AO GPIO unconditionally?
 `scripts/deploy-test-ko.sh <ip>` then on-board: `sh /root/exp-ab.sh 0 60`
-- Wakes on press → done: arming unnecessary; skip EXP-B/C, go to §5 forensics.
+(prior DROPPED 2026-12-13 per BL30 RE: no unconditional AO-GPIO watch evidence;
+power-key is a dedicated IRQ — run this round LAST, it is the cheap control.)
+- Wakes on press → done: arming unnecessary; skip EXP-B, go to §5 forensics.
 - Stays asleep till backstop → EXP-B.
 
-## 3. EXP-B (SMC-armed) — `sh /root/exp-ab.sh 6 60`
-Arm = SMC 0x82000042 reason 6 (POWER_KEY_WAKEUP), issued at `arm` write AND again at
-PM_SUSPEND_PREPARE (one-shot re-issue covers both BL30 latch interpretations).
-- Wakes → arming interface confirmed; proceed to final driver design.
-- No wake → EXP-C.
+## 3. EXP-B (SMC-armed) — PRIMARY variant now `sh /root/exp-ab.sh 2 60` (arm2)
+arm2 = ko `ir_arm` (PIN_SEL mux ch1←input7 + EDGE_POL falling + unlock) then
+SMC 0x82000042 reason 2 (REMOTE ↔ AO IRQ9 ↔ gpio_intc channel 1 — H-IR, see
+docs/bl30-re-findings.md §7; GPIOAO_7 IS the vendor IR line).
+Fallback `sh /root/exp-ab.sh 6 60`: arm = SMC reason 6 (POWER_KEY_WAKEUP →
+dedicated AO IRQ45 pad, likely unwired to GPIOAO_7), issued at `arm` write AND
+again at PM_SUSPEND_PREPARE (one-shot re-issue covers both BL30 latch readings).
+- Wakes (nibble 2 or 6) → arming interface confirmed; proceed to final driver design.
+- No wake on either → last unknown is BL31's SMC→descriptor mapping (encrypted).
 
-## 4. EXP-C (AO-intc block probe) — iomem de-risked 2026-12-12 via aml-1:
-nothing claims 0xc81009880 (last AO claim is ir@580 ending c81005bf), so a peek
-collision is impossible; the ONLY residual risk is a secure trap → SError hang
-(= lost wake + 8 s alarm return; acceptable on bench only).
-`ao_peek` the inferred block; if readable, write-readback proves the register map,
-then arm ch0 (PIN_SEL=7, EDGE_POL falling, clear STATUS) and repeat EXP-B.
+## 4. EXP-C — DEAD 2026-12-13 (BL30 RE §7: never references the AO mirror
+0xc8109880; GPIO wake rides the CBUS gpio_intc block mainline already drives).
 
 ## 5. EXP-D forensics after ANY wake (free — ko pm notifier prints it)
 `cat /sys/kernel/gxl_wake/exit` → upper nibble of exit_reg (0xc810023c) = resume

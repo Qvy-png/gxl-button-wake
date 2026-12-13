@@ -57,6 +57,13 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 05:2x): boards unchanged (.136/.197 DARK,
+   .104/.178 UP old-vrtc-ko-live suspend-refused) — critical path unchanged:
+   .136 return → V=1024 rung → press rounds. PRESS SESSION NOW TURNKEY:
+   `scripts/press-battery.sh <ip> 60` runs the arm2|arm6|arm0 battery with
+   per-round FROZEN prompt, verdict nibble parse, and abort gates — live-validated
+   against .178 (trust gate correctly caught old-patched-live, aborted pre-freeze).
+   .178 now also carries the ir_arm ko (ffc8fc9d) staged+load-verified.
 ## CURRENT BLOCKER (revised 2026-12-13 05:1x): boards unchanged (.136/.197 DARK,
    .104/.178 UP old-vrtc-ko-live suspend-refused) — but the button-wake design
    got a NEW PRIMARY PATH from BL30 RE §7: REMOTE(2)↔AO IRQ9↔CBUS gpio_intc
@@ -1107,6 +1114,32 @@ NEXT-BOOT CHECKLIST for aml-2:
    NEXT: unchanged — .136 power cycle → V=1024 rung → press rounds, now running
    the arm2|arm6|arm0 battery (one suspend each, backstop pre-write V=8*WAIT);
    .197 power cycle → stage-1 rerun w/ uart-stamp.py.
+
+## TICK 2026-12-13 05:1x→05:2x (.104/.178 UP old-vrtc-ko suspend-refused, .136/.197
+   dark — ping sweep + .197 UART silent, no power cycle): board-independent —
+   **PRESS SESSION MADE TURNKEY + RUNBOOK REFRESHED TO H-IR MODEL.**
+   - NEW `scripts/press-battery.sh <ip> [wait_s] ["arm2 arm6 arm0"]` — host-side
+     orchestrator for the user-present press session: preflight (ping, kernel vermagic,
+     ko md5 ffc8fc9d auto-redeploy via deploy-test-ko.sh), then per round: detached
+     exp-ab.sh launch (setsid pattern survives the freeze), FREEZE DETECTION VIA LOG
+     POLLING not ping (stale ARP keeps ping green minutes after freeze — the class of
+     misread that flipped the aml-3 suspend verdict), FROZEN prompt for the press,
+     return poll (wait_s+240 margin), per-round verdict = new exp-ab.log lines +
+     exit-nibble parse (2=REMOTE-wake / 6=POWER_KEY-wake / 7=backstop-invalid / 0=none),
+     hard aborts: pre-freeze FATAL (trust gate), SUSPEND REFUSED, no-return (power
+     cycle owed). bash -n clean.
+   - LIVE VALIDATION on .178 (zero-risk: old-patched 985e62b9 live ⇒ trust gate fires
+     pre-freeze): battery launched the round, gate correctly read arm=301/clear=301
+     (old-ko dead-clear signature), battery aborted RC=2 with the FATAL text surfaced.
+     Abort chain + log-polling + verdict plumbing proven end-to-end minus the freeze.
+   - .178 kit staged: ir_arm ko ffc8fc9d deployed + load-verified (exit/debug attrs OK)
+     — both UP benches now carry the current ko (.104 had it since 05:1x).
+   - `docs/exp-runbook.md` refreshed to the post-BL30-RE model: §3 EXP-B now PRIMARY
+     arm2 (ir_arm + SMC reason=2 REMOTE→IRQ9→ch1), arm6 demoted to fallback; §2 EXP-A
+     marked cheap-control-last (prior dropped); §4 EXP-C formally DEAD; TURNKEY line
+     pointing at press-battery.sh.
+   NEXT: unchanged — .136 power cycle → V=1024 rung → `press-battery.sh .136 60`
+   with user at bench; .197 power cycle → stage-1 rerun w/ uart-stamp.py.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
