@@ -901,3 +901,81 @@ one safe live peek on .104.
    bit 4 → IRQ42 (WIFI); bit 0x100 → IRQ45 (POWER_KEY). Resume-side mirror
    @0x3884 disables the same set (NVIC_DisableIRQ 0x684). All
    descriptor-gated ⇒ never executes with the all-zero descriptor (§10).
+
+## §21 — VENDOR GXL M3 SUSPEND FIRMWARE SOURCE FOUND: slot map CORRECTED, +10 SOLVED, 2026-12-13 13:4x
+
+Source: github.com/Stane1983/uboot-amlogic (GXL vendor u-boot, Dec-2017 buildroot drop),
+arch/arm/cpu/armv8/gxl/firmware/scp_task/{suspend.c,suspend.h,scp_remote.c} +
+board/amlogic/gxl_p212_v1/firmware/scp_task/pwr_ctrl.c (also p241/p271/p281/p400 variants).
+Same codebase lineage as the fleet BL30 standby blob (board configs guard with
+__SUSPEND_FIRMWARE__, "compile problem of A53 and m3"). CROSS-VALIDATION:
+WAKEUP_SRC_IRQ_ADDR_BASE = CONFIG_RAM_END-128 = 0x10000000+40K+13K-128 = **0x1000d380**
+— bit-exact with the binary-RE wake-slot array base; slot-literal appears 2x in the
+fleet blob (setter + consumer loop).
+
+1. NVIC map NOW SOURCE-CONFIRMED (suspend.h): IRQ_TIMERA_NUM=1, IRQ_GPIO0_NUM=8,
+   IRQ_GPIO1_NUM=9, IRQ_AO_IR_DEC_NUM=42, IRQ_AO_CEC_NUM=45, IRQ_AO_GPIO0_NUM=46,
+   IRQ_ETH_PHY_NUM=23; slot enum order 0 TIMERA,1 GPIO0,2 GPIO1,3 GPIO2,4 GPIO3,
+   5 AO_IR_DEC,6 AO_CEC,7 AO_GPIO0,8 AO_GPIO1,9 AO_TIMERA,10 ETH_PHY. Comment:
+   "M3 CPU has 2 ao-gpio-irq, 4 gpio-irq". ⇒ §8 IRQ8..11 = CBUS gpio_intc ch0..3
+   is VENDOR-SOURCE-CONFIRMED: the AO wiring of gpio_intc (the §20 "last unknown")
+   is REAL. Our button's channel (mainline allocated ch1 = NVIC IRQ9) has a
+   handler in the fleet blob (the §7 "IRQ9 stub" — see correction 2).
+
+2. §7 SLOT LABELS SYSTEMATICALLY CORRECTED — the "method" reading was a coincidence
+   of slot-index == WAKEUP enum value. True map: slot 2 = IRQ_GPIO1 (gpio ch1,
+   NOT "REMOTE"); REMOTE wake = slot 5 / NVIC 42 = AO IR DECODER; slot 6 / NVIC 45
+   = AO CEC (NOT power key); the real power key = slot 7 / NVIC 46 = AO_GPIO0
+   (p212 descriptor: GPIOAO_2, FALLING_EDGE, armed via the 0xc8100084 AO secure
+   wake path — AP-invisible per §16). §20-item6 registration bits re-decode
+   consistently: bit7(AUTO)→TIMERB+NVIC1, bit2(REMOTE)→NVIC42 IR-dec,
+   bit8(CEC)→NVIC45. RTC wake needs no NVIC (VRTC HW countdown → AUTO(7) nibble —
+   matches EXP-D 3/3 observations).
+   CONSEQUENCES for the press battery:
+   - arm6 (NVIC45) tests the CEC line, not a power pad — DEMOTE (keep only as
+     negative control).
+   - IR-block REMOTE wake requires a decoded NEC/Duokan frame (scp_remote.c
+     RDECODEMODE_* + CONFIG_IR_REMOTE_POWER_UP_KEY_VAL) — a raw button short to
+     GND never decodes ⇒ the IR path is UNUSABLE for a plain button. gpio_intc
+     ch1 is the ONLY viable AO route for GPIOAO_7.
+   - Whether the fleet blob's detect loop CONSUMES slot 2 is unproven (p212
+     source checks slots 0,1,5,6,7,10 — not 2; per-slot literals absent from the
+     fleet blob, consumer may compute base+4*i). FULL-patch variant (cave rewrites
+     PIN_SEL after BL30's entry-clear, native IRQ9 handler) depends on that
+     consumer; SEQEMU variant bypasses it entirely (vector[9]→cave stamps the
+     handshake itself) — seqemu stays the robust patch form.
+
+3. +10 PIN_SEL MYSTERY SOLVED: gpio-gxbb.h EE enum (GPIOZ_0=0, GPIOH_0=16,
+   BOOT_0=26, CARD_0=42, GPIODV_0=49, GPIOX_0=79) + 10 = the GXBB PIN_SEL input
+   table exactly (gpioZ 25:10, gpioH 35:26, Boot 51:36, Card 58:52, gpioX 107:89).
+   The arm fn converts vendor-enum→GXBB-PIN_SEL. AO-bank descriptors
+   (gpio_in_ao=1) NEVER go through PIN_SEL — they route to the 0xc8100084 path.
+   ⇒ §8 trichotomy resolves: descriptor pin=7-for-ch1 never happens in vendor
+   designs; the OR-as-clobber reading is moot. CAVEAT: the GXL GPIO-guide table
+   differs for some banks (gpioZ 29:14, gpioX 128:106) ⇒ the +10 conversion is
+   GXBB-tuned; on GXL even the vendor's own EE-bank arming (BT on GPIOX_18 →
+   PIN_SEL 107 = gpioX_1 on GXL) may be off — another reason the vendor keeps
+   wake pins on the AO bank. Our ko writes PIN_SEL=7 DIRECTLY in GXL input-space
+   semantics (live-proven: 0x73a baseline, press→irq+1) — no enum conversion.
+
+4. IRQ_IN2 (CBUS 0x2618/0x2619 status/clear, 0x261a mask — the GPIO-irq path
+   diagram in S905X rev0.2, S805 v0.8 AND the S905X/L GPIO guide shows all 8
+   channels fanning out to GIC 96..103 AND this second tap): GXL M3 source NEVER
+   touches it (grep: IRQ_IN2 exists only in the txlx tree) ⇒ NOT part of the GX
+   wake chain; channel→AO-NVIC wiring is direct. Dead-end formally closed (no
+   0xc1109860-68 poke needed in the press round; keep out of the battery).
+
+5. detect_key() structure (source): WFI loop wakes on ANY NVIC irq; handler stubs
+   stamp slot=irqnum; exit only when a CHECKED slot matches AND pad-level re-read
+   confirms (power key: AO_GPIO_I bit 2 low). Slots consumed with 0xFFFFFFFF.
+   Vendor p212 arms: TIMERB auto-timeout, IR-dec REMOTE, AO_GPIO0 power key,
+   gpio ch0 BT-on-GPIOX_18, ETH PHY, CEC. No board variant arms gpio ch1 —
+   ch1 wake is hardware-supported but vendor-unused: our button is novel but
+   on a proven-wired channel.
+
+NET: press-round arm0 DARK prediction UNCHANGED (BL30 clears PIN_SEL0 at entry,
+§17) but the wiring question is CLOSED without the press round — the press round
+now arbitrates only (a) the live PIN_SEL-clear confirmation (0x73a→0x0 peek) and
+(b) with a patched boot, whether slot 2 has a consumer (full) or seqemu stamp
+carries the wake. Patch decision matrix simplified: seqemu = no consumer
+dependency, no IRQ9-wiring doubt, emulation-proven end-to-end.
