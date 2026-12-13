@@ -57,6 +57,14 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 04:0x): unchanged boards (.136/.197 DARK,
+   .104/.178 UP old-ko-live) — but button-wake DESIGN INPUT landed: BL30 RE complete
+   (docs/bl30-re-findings.md): wake arming is AP-descriptor-driven, power-key = AO
+   IRQ45 (dedicated input, NOT GPIOAO_7), and the VRTC countdown is pure HW (BL30
+   never touches 0xa8). Critical path unchanged: .136 return → V=1024 rung. New cheap
+   board-side probe queued (non-suspend, safe on .104/.178): ao_peek the BL30 wake
+   control block 0x100094a0 (+c mask, +10 count) after a resume to see what the AP
+   actually arms (expect ZERO via the PSCI path — confirms descriptor route needed).
 ## CURRENT BLOCKER (revised 2026-12-13 03:3x): .136 + .197 DARK awaiting user power
    cycles (UART .197 re-probed echo-dead). .104/.178 UP but old-ko-live (suspends
    REFUSE = safe). Critical path unchanged: .136 return → V=1024 rung (now ALSO the
@@ -992,6 +1000,42 @@ NEXT-BOOT CHECKLIST for aml-2:
    (queued 02:1x) → V=1024 rung (user-present) → press rounds with new backstop;
    .197: stage-1 rerun WITH uart-stamp.py (settles ms-vs-60s wake on rouge-c);
    .104/.178 pick up fixed ko at next natural boot (refuse-mode safe until then).
+
+## TICK 2026-12-13 03:5x→04:0x (.104/.178 UP old-ko-live suspend-refused, .136/.197
+   dark — UART .197 re-probed echo-dead, no power cycle): board-independent —
+   **BL30 FIRMWARE RE COMPLETE: docs/bl30-re-findings.md — the project's biggest
+   board-independent deliverable.**
+   - PLAINTEXT BLOB FOUND, NO DECRYPTION NEEDED: LibreELEC amlogic-boot-fip ships
+     GXL bl30.bin/bl301.bin in plaintext (p212 dir = the fleet's own FIP source,
+     md5 199ff345). **GXL BL30 is a Cortex-M3 firmware, NOT ARC** (vector table
+     SP=0x10008400, Thumb handlers, "M3" strings) at 0x10000000. Disassembled with
+     capstone 6.0.0a11 (pip --pre; the 5.x wheel has no ARC anyway).
+   - **VRTC alarm reg 0xc81000a8 is NEVER touched by BL30** (zero literals, zero
+     computed +0xa8 accesses in the whole image) ⇒ the countdown is consumed by VRTC
+     HARDWARE gated by suspend state. KILLS the H2/BL30-window theory family (incl.
+     the suspend_timeout=6s-as-BL30-gate reading). Rate/width = HW properties →
+     V=1024 rung stays the discriminator; a future 0003 conversion must use the
+     measured HW rate.
+   - WAKE ARCHITECTURE DECODED: AP passes a wake DESCRIPTOR at suspend (registration
+     fn 0x508c → control block 0x100094a0: +c source-bitmask, +10 count, +14 table
+     stride 0x1c {+c mask-bit, +20 AO-IRQ}); IRQ1 dispatcher 0x4c18 arms AO NVIC per
+     bits. Method→AO-IRQ map: RTC(3)→10, POWER_KEY(6)→45, AUTO/time_out(7)→46,
+     WIFI(5)→42, CEC(8)→47, ETH(10)→23, CHARGING(1)→8, REMOTE(2)→9, BT(4)→11.
+     exit_reg nibble: BL30 rewrites AO_SEC_SD_CFG15(0xc810023c)>>28 with the
+     classified method post-wake ("cfg15 %x" log) — EXP-D mechanism proven.
+   - BUTTON IMPLICATIONS: power-key wake = dedicated AO IRQ45 input, NOT general AO
+     GPIO ⇒ EXP-A prior DROPS (GPIOAO_7 unlikely to wake unconditionally). But
+     ETH_PHY wake proves the CBUS gpio_intc channel path (dispatcher acks 0xc1109940
+     bit10 = gpio_intc block+0xc0) — concrete design lead: arm a gpio_intc channel
+     PIN_SEL→GPIOAO_7 via the descriptor route (replaces blind EXP-C AO-block guess).
+   - FLEET-KERNEL CROSS-CHECK: Armbian meson_gx_pm.c suspends via PSCI cpu_suspend
+     (no vendor 0x82000042 SMC, no descriptor) — explains RTC-only wakes perfectly.
+   - QUEUED non-suspend probe: read BL30 wake block 0x100094a0 after a resume via ko
+     (NOTE: needs a NEW ioremap window 0x10000000 AO-IRAM — ko's ao_peek currently
+     maps the 0xc8100000 reg window only; verify AO IRAM is AP-readable at all from
+     Linux before trusting zeros).
+   NEXT: unchanged — .136 power cycle → V=1024 rung → press rounds (backstop kit
+   already redesigned 03:3x); .197 power cycle → stage-1 rerun w/ uart-stamp.py.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)

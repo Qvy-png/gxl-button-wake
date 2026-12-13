@@ -1,0 +1,109 @@
+# GXL BL30 firmware RE — wake architecture (tick 2026-12-13 03:5x)
+
+Source blob: `~/build/cache/sources/amlogic-boot-fip/p212/bl30.bin`
+md5 `199ff345e27e57e39a6ef20c59babb32`, version string `gxl_v1.1.3221-2cfba69` @0x194.
+(Plaintext vendor blob shipped by LibreELEC amlogic-boot-fip for the fleet's own p212 FIP dir —
+no FIP decryption needed. Do NOT commit the blob to the GitHub-pushed repo: vendor binary.)
+
+## 0. Headline
+
+**GXL BL30 is a Cortex-M3 firmware (NOT ARC)** running on the AO Cortex-M3, loaded at
+0x10000000 (vector table: SP=0x10008400, reset=0x100001b9 Thumb). Disassembled with
+capstone 6.0.0a11 ARM/THUMB (`pip install --user --pre capstone`; CS_ARCH_ARC exists but
+is irrelevant — the core is M3). RTCU-style task names in strings: TIMERTASK, LOW/HIGH/SECMAILBOX.
+
+## 1. BL30 never touches the VRTC alarm register — the countdown is pure hardware
+
+Exhaustive scan of the whole 38 KB image:
+- literal/immediate `0xc81000a8` (alarm reg): **zero occurrences**
+- literal `0xc81000a0`/`0xc8100000` (any VRTC base): **zero**
+- computed access `ldr/str/mov.w/add.w` with `#0xa8` offset from any base: **zero**
+
+⇒ The alarm countdown at 0xc81000a8 is consumed by the VRTC **hardware block** itself,
+gated by the suspend state (consistent with the live .104 probe: register is a static
+latch while awake). **This kills the H2 / "BL30-side window/clamp" theory family**,
+including reading the vendor `suspend_timeout=6s` as a BL30 alarm gate. The tick rate
+(M4 ~8 Hz vs M2 32.768 kHz) and the field width (T1 15-bit) are HARDWARE properties of
+the VRTC block — only the empirical V=1024 rung (and further rungs) can pin them.
+A future 0003 conversion patch must use the measured HW rate, nothing in BL30 to copy.
+
+AO registers BL30 DOES use (literals): 0xc81000e0/e4/f4/f8 = **AO clock GEN block**
+(meson-gx-aoclock base is 0xc81000e0 — suspend path logs `cpu clk suspend rate %d`),
+0xc810004c/50 = AO_RTI_GEN_PWR_SLEEP0/CLR0 (power domain ctrl), 0xc8100224 + 0xc810023c
+(= AO_SEC_SD_CFG15), CBUS 0xc1104484 (SYS PLL ctrl), 0xc1109940 (inside the CBUS
+gpio_intc block, see §4), 0xda100220 (efuse: chip-version checks 0x21/0x22).
+
+## 2. Wake-source arming is DESCRIPTOR-DRIVEN from the AP
+
+Suspend command flow (cmd 6 = "process command 00000006" seen in field logs):
+- mailbox handler → suspend fn @0x10005288(r0=reason): logs `bl30 get wakeup sources!`,
+  registers a wake descriptor (registration fn @0x1000508c) into control block
+  **0x100094a0**: `+0x8`=word0, **`+0xc`= source bitmask**, `+0x10`=entry count,
+  `+0x14`= table of entries, stride 0x1c, entry `+0xc`=mask-bit, `+0x20`=AO NVIC IRQ.
+- logs `bl30 enter suspend!`, drops clocks/DDR, then SPINS on flag 0x1000d600==1
+  (set by the wake IRQ path).
+
+### Method → AO NVIC IRQ map (decoded from the slot-setter functions 0x4ac0–0x4c7c)
+
+| resume method (nibble) | name (pm.h)      | AO M3 IRQ |
+|---|---|---|
+| 1 CHARGING   | 8  |
+| 2 REMOTE (IR)| 9  |
+| 3 RTC        | 10 |
+| 4 BT         | 11 |
+| 5 WIFI       | 42 |
+| 6 POWER_KEY  | 45 |
+| 7 AUTO/time_out (VRTC alarm) | 46 |
+| 8 CEC        | 47 |
+| 10 ETH_PHY   | 23 |
+
+IRQ1 dispatcher @0x10004c18 tests the status word bits: bit 0x4→IRQ42 (wifi),
+bit 0x100→IRQ45 (**power key**), bit 0x200→IRQ23 (eth), bit 0x80→CBUS 0xc1109940
+bit 10 ack + eth path. Resume classifier @0x10004bd0 iterates the registered table,
+matches status bits, dispatches {46,47} and {8,9,10,11} groups.
+
+## 3. exit_reg nibble provenance
+
+After wake, the suspend fn reads the classified method from 0x100094a4 and rewrites
+**AO_SEC_SD_CFG15 (0xc810023c) bits 31:28** with it (`bic #0xf0000000; orr rX<<28`,
+log string `cfg15 %x`). This is exactly the nibble our ko reads as exit_reg —
+BL30 writes it per wake, confirming the EXP-D field observation (nibble rewritten per
+wake, AUTO=7 for alarm wakes because the alarm fires the time_out/AUTO path IRQ46).
+
+## 4. Consequences for the BUTTON-WAKE goal
+
+1. **The vendor power-key wake is AO IRQ 45 — a dedicated power-key input, NOT general
+   AO GPIO.** It is armed only when the AP's wake descriptor sets status bit 0x100.
+   Our button sits on GPIOAO_7 (the old IR line) — a different input. EXP-A prior
+   DROPS: nothing suggests BL30 watches GPIOAO_7 unconditionally; the RTC/AUTO wake
+   works "unconditionally" because the VRTC hardware path (IRQ46/time_out) is the
+   always-live one.
+2. **ETH_PHY wake proves a GPIO-channel wake path exists**: bit 0x80 handling acks
+   CBUS 0xc1109940 bit 10 — inside the gpio_intc block (0xc1109880; Phase-1 map:
+   STATUS/CLEAR=word 0x2620, PIN_SEL 0x2621/2 select GPIOAO inputs 13..0, GPIOAO_7=input 7).
+   So AO-side wake CAN ride the gpio_intc channel mechanism.
+3. **Design lead (replaces blind EXP-A):** the production button-wake recipe is to make
+   the Linux suspend path pass a wake descriptor that arms a gpio_intc channel with
+   PIN_SEL→GPIOAO_7 (falling edge), and have gxl-ao-wake read the resulting method
+   nibble + synthesize KEY_POWER — i.e. EXP-C's AO block inference is superseded by the
+   CBUS gpio_intc channel + descriptor route. Next board-side step after the V=1024
+   rung: dump what descriptor (if any) the Armbian suspend patch passes (mailbox
+   0x1000d600 region is AO RAM — read it via the ko ao_peek while suspended? not
+   possible; instead replicate the vendor SMC arg path from Linux: check the Armbian
+   pm code for the 0x82000042 call args).
+4. BL30 mailbox command block: 0x1000d400 = {cmd, reason}; wake-source control block
+   0x100094a0; suspend wait-flag 0x1000d600 — all AO SRAM, readable via our ko's
+   ao_peek while AWAKE after a resume (values persist? flag is re-memset per suspend —
+   the 0x100094a0 block survives until next memset: next live session can read
+   +0xc/+0x10 after a resume to see what the AP actually armed — CHEAP PROOF of §2
+   on a live board, no suspend risk!).
+
+## 5. Repro recipe
+
+```
+md5: 199ff345e27e57e39a6ef20c59babb32  bl30.bin (p212 dir)
+capstone 6.0.0a11, CS_ARCH_ARM | CS_MODE_THUMB, base 0x10000000
+key fns: suspend 0x5288 | register-wake-src 0x508c | IRQ1 dispatch 0x4c18
+         resume-classify 0x4bd0 | method-slot setter 0x4ab4 | printf 0x5528
+         AO-clock/PLL suspend helpers 0x4c84/0x4e2c | doorbell 0x527c
+```
