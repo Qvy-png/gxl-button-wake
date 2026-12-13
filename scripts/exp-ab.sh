@@ -106,12 +106,29 @@ fi
 echo $((8 * WAIT)) > /sys/kernel/gxl_wake/debug
 echo "backstop prewrite V=$((8 * WAIT)) (~<=${WAIT}s at >=8Hz)"
 
-# BL30 WRITE CAPTURE (2026-12-13 05:4x): diff gpio_intc EDGE_POL/PIN_SEL0/
-# PIN_SEL1/+0xc across the freeze to see exactly what BL30's arm function
-# wrote at suspend entry (PIN_SEL clobber question + filter value).
+# BL30 WRITE CAPTURE (2026-12-13 05:4x, WIDENED 07:4x): diff gpio_intc regs
+# across the freeze to see exactly what BL30 wrote at suspend entry.
+# Window 1 (0xc1109880 x32): EDGE_POL/PIN_SEL0/PIN_SEL1/FILTER (+0x00..0x0c)
+#   PLUS the drifting words at +0x40..+0x58 (0xc11098c0..0xc11098dc) which
+#   change while awake (timer/PWM-like) => their PRE/POST delta is a FREE
+#   domain-power probe: frozen across suspend = block loses power in deep
+#   suspend (hard-wired GPIOAO wake line then must be a dedicated sampler,
+#   not this block); still running = CBUS stays powered (latch plausible).
+# Window 2 (0xc1109900 x24): covers 0xc1109940 = the register whose bit10 the
+#   BL30 IRQ1 dispatcher acks (docs §7) — the ONLY surviving crack for the
+#   press-round prediction (arm0 DARK unless hard-wired gpio_intc->AO line).
+#   Awake baseline .104 2026-12-13 07:4x: 0xc1109940 = 0x000f310c (bit10=0),
+#   static across reads; NOTE mainline DT claims gpio_intc as only 0x10 bytes
+#   (meson-gx.dtsi reg=<0x9880 0x10>) so +0xc0 sits OUTSIDE the mainline
+#   window — attribution to the intc block is BL30-side inference, the
+#   POST-RESUME readout is what settles it.
 if [ -e /sys/kernel/gxl_wake/peek ]; then
-    echo "0xc1109880 4" > /sys/kernel/gxl_wake/peek
-    echo "PRE-SUSPEND gpio_intc[EDGE_POL PIN_SEL0 PIN_SEL1 +0xc]: $(dmesg | grep -A1 'peek 0xc1109880' | tail -1)"
+    echo "0xc1109880 32" > /sys/kernel/gxl_wake/peek
+    echo "0xc1109900 24" > /sys/kernel/gxl_wake/peek
+    echo "PRE-SUSPEND gpio_intc 0xc1109880 x32:"
+    dmesg | grep -A4 'peek 0xc1109880 x32:' | tail -4
+    echo "PRE-SUSPEND ack-window 0xc1109900 x24 (0xc1109940 = first word of +0040 line):"
+    dmesg | grep -A3 'peek 0xc1109900 x24:' | tail -3
 fi
 
 echo "suspending $(date -Is)"
@@ -132,9 +149,14 @@ fi
 echo "=== $(date -Is) RESUMED boot_id=$(cat /proc/sys/kernel/random/boot_id)"
 echo "exit after: $(cat /sys/kernel/gxl_wake/exit)"
 if [ -e /sys/kernel/gxl_wake/peek ]; then
-    echo "0xc1109880 4" > /sys/kernel/gxl_wake/peek
-    echo "POST-RESUME gpio_intc[EDGE_POL PIN_SEL0 PIN_SEL1 +0xc]: $(dmesg | grep -A1 'peek 0xc1109880' | tail -1)"
-    echo "   (diff vs PRE-SUSPEND line = what BL30 wrote at suspend entry)"
+    echo "0xc1109880 32" > /sys/kernel/gxl_wake/peek
+    echo "0xc1109900 24" > /sys/kernel/gxl_wake/peek
+    echo "POST-RESUME gpio_intc 0xc1109880 x32:"
+    dmesg | grep -A4 'peek 0xc1109880 x32:' | tail -4
+    echo "POST-RESUME ack-window 0xc1109900 x24 (0xc1109940 = first word of +0040 line):"
+    dmesg | grep -A3 'peek 0xc1109900 x24:' | tail -3
+    echo "   (diff vs PRE-SUSPEND lines = what BL30 wrote at suspend entry;"
+    echo "    0xc1109940 bit10 set/cleared vs baseline 0x000f310c = hard-wired-line evidence)"
 fi
 echo "dmesg tail:"
 dmesg | grep -iE "gxl_wake|bl30|resume|suspend" | tail -20

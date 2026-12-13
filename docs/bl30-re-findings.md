@@ -345,3 +345,41 @@ field observation (only-RTC-wakes, exit_reg nibble 7 = AUTO on 3/3 EXP-D runs).
   at suspend entry (arm fn 0x4fb4(9,7,3) already exists in-image; call-site stub
   space: the suspend fn has a nop at 0x5452 + literal-pool repurposing). This is a
   NEW SCOPE decision for the user — firmware surgery on the boot chain.
+
+## §11 LIVE READOUT ADDENDUM (2026-12-13 07:4x, .104 awake, ko 2aaadbb9 `peek`)
+
+Baselines captured for the press-round forensics (exp-ab.sh peek windows widened
+to match — kit change this tick):
+
+- `0xc1109880 x32` (0x880..0x8fc): EDGE_POL=0x00020002 (ch1 edge+falling),
+  PIN_SEL0=0x0000073a (ch1←input7) — button config re-confirmed live.
+  Words +0x50 (0xc11098d0=0x03245dc0 static-ish) and +0x58 (0xc11098d8) DRIFT
+  between reads (0x0d6b7530→0x19557530→0x1c977530 over ~40 min): low-16 half is
+  a constant (0x7530=30000 = reload), high-16 increments ⇒ free-running timer
+  counter, NOT gpio_intc state.
+- `0xc1109900 x24` (0x900..0x95c): **0xc1109940 = 0x000f310c (bit10 = 0), static**
+  across reads — the awake baseline of the §7/§10 wake-handshake register.
+  Neighbor 0xc1109948 also drifts (0x008903e8→0x006603e8→0x011603e8; low-16
+  0x03e8=1000 constant) ⇒ same timer-counter class.
+
+**Block-boundary correction:** mainline DT claims gpio_intc as `reg=<0x9880 0x10>`
+(meson-gx.dtsi:314) — the block proper ends at 0xc110988f. Everything at
+0xc11098c0..0xc110995c belongs to adjacent CBUS peripherals (timers/PWM by
+signature). So "0xc1109940 = gpio_intc+0xc0" (§7 wording) must be read as
+**CBUS→AO wake-handshake register in the CBUS timer area**, not an intc status
+reg. The registration-fn fixed branch 0x80 clearing its bit10 is then a
+cross-block ack — consistent with a hard-wired wake request line existing at the
+power-block level (independent of the intc's GIC routing). Press-round verdict
+key unchanged: POST-RESUME 0xc1109940 != 0x000f310c ⇒ line real; == baseline and
+board woke ⇒ woke via something else; DARK ⇒ NVIC9 story holds, BL30-patch scope.
+
+**Domain-power free probe:** the drifting timer words are now inside the exp-ab.sh
+PRE/POST windows — frozen across suspend ⇒ that CBUS region loses power in deep
+suspend (then a latched in-CBUS status is impossible and the wake line must be a
+dedicated AO sampler); still drifting on resume ⇒ CBUS stays powered.
+
+**Injection reliability re-proven** (.104): `timeout 2 gpioset -c gpiochip0 7=0`
+→ irq32 +1 per press (4→5, late-check stable). The apparent "no increment" in an
+earlier probe was a read-latency artifact (count landed between probes), plus the
+known ambient-IR caveat (line is the old IR input — a stray +1 with no press is
+possible; sample quietness before rounds, per 23:2x tick rule).

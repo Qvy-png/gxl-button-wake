@@ -57,6 +57,21 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 07:4x): boards unchanged (.136/.197 DARK,
+   .104/.178 UP old-vrtc-ko-live suspend-refused) — critical path unchanged:
+   .136 return → V=1024 rung → press rounds. **PRESS-ROUND FORENSICS GAP CLOSED
+   (this tick): exp-ab.sh never peeked 0xc1109940 — the ONE register carrying the
+   hard-wired-wake-line crack the arm0 prediction hinges on. Windows widened to
+   0xc1109880 x32 + 0xc1109900 x24 PRE+POST (parse live-tested on .104 dmesg).
+   LIVE BASELINE: 0xc1109940 = 0x000f310c (bit10=0) static awake; mainline DT
+   claims gpio_intc as only 0x10 bytes ⇒ +0xc0 is a CBUS wake-HANDSHAKE reg in
+   the adjacent timer block (drifting words = free-running counters, reload
+   consts 30000/1000), NOT an intc status reg — docs §11. FREE BONUS: those
+   counters now ride the PRE/POST diff = CBUS domain-power probe for free.
+   Injection reliability re-proven on .104 (gpioset→irq+1; earlier no-count was
+   read latency + ambient-IR caveat stands). BL30-patch IF-DARK path already
+   sketched in docs §10 (NVIC9+arm(9,7,3) via nop@0x5452 + literal pool) —
+   still NEW SCOPE awaiting user, not started.**
 ## CURRENT BLOCKER (revised 2026-12-13 07:1x): boards unchanged (.136/.197 DARK,
    .104/.178 UP old-vrtc-ko-live suspend-refused) — critical path unchanged:
    .136 return → V=1024 rung → press rounds. **BL30 MAILBOX-ENTRY TRACE CLOSED
@@ -1356,6 +1371,35 @@ stage-1 rerun w/ uart-stamp.py.
    NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first
    (prediction on record: DARK w/o hard-wired line); .197 power cycle → stage-1
    rerun w/ uart-stamp.py.
+
+## TICK 2026-12-13 07:4x (.104/.178 UP old-vrtc-ko suspend-refused, .136/.197
+   dark — ping sweep at tick start + recheck at end, no power cycle): board-
+   independent — **PRESS-ROUND FORENSICS GAP FOUND + CLOSED + LIVE REG BASELINES
+   (docs/bl30-re-findings.md §11).**
+   - AUDIT: exp-ab.sh's BL30 write-capture peeked only `0xc1109880 x4` — it NEVER
+     read 0xc1109940, the register whose bit10 the BL30 registration-fn fixed
+     branch acks (§7) — i.e. the ONLY surviving crack in the recorded arm0
+     prediction ("DARK unless hard-wired gpio_intc→AO wake line"). A press round
+     run as-is could not have answered its own key question. FIX: both PRE and
+     POST blocks now peek `0xc1109880 x32` + `0xc1109900 x24` with multi-line
+     dmesg parse (grep -A4/-A3 | tail) — parse LIVE-TESTED against .104's dmesg,
+     bash/sh -n clean. press-battery.sh verified to not parse these lines (safe).
+   - LIVE READOUTS (.104, awake, ko 2aaadbb9): button config re-confirmed
+     (EDGE_POL 0x00020002 ch1 edge+falling, PIN_SEL0 0x0000073a ch1←7);
+     **0xc1109940 = 0x000f310c, bit10=0, static** = press-round baseline;
+     words 0xc11098d8/0xc1109948 DRIFT with constant low-16 halves (30000/1000)
+     ⇒ free-running timer counters. Cross-check vs meson-gx.dtsi:314: mainline
+     gpio_intc reg = <0x9880 0x10> — block ends 0x88f, so 0xc1109940 is NOT an
+     intc status register; §7 wording corrected to CBUS wake-HANDSHAKE register
+     in the adjacent timer block (docs §11). Bonus: the drifting counters now sit
+     inside the PRE/POST windows = free CBUS domain-power probe across the freeze.
+   - INJECTION RELIABILITY: one probe appeared to show a dead gpioset injection
+     (irq count unchanged) — re-test with proper settle: +1 per press confirmed
+     (4→5, stable late-check); the miss was read-latency, plus known ambient-IR
+     caveat (line is the old IR input). Runbook quietness-sample rule stands.
+   NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first
+   (forensics now complete: PIN_SEL clobber + ack-bit + domain-power all readable
+   from the single PRE/POST diff); .197 power cycle → stage-1 rerun w/ uart-stamp.py.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
