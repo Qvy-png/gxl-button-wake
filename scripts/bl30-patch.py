@@ -8,7 +8,13 @@
 # REMOTE. But the IRQ9 handler EXISTS: vector table -> 0x100037f0 -> records
 # (irq=9, method=2 REMOTE) into the wake-slot block 0x1000d380+4*method -> the
 # suspend loop classifies it -> resume rewrites exit_reg nibble = 2. The ONLY
-# missing link is NVIC_EnableIRQ(9) at suspend entry.
+# missing link is NVIC_ClearPendingIRQ(9) + NVIC_EnableIRQ(9) at suspend entry
+# (the CLR first matches the arm fn 0x3c10 pattern and prevents a stale pending
+# bit from firing the handler the instant IRQ9 is enabled).
+# NVIC FUNCTION MAP (corrected 2026-12-13 §15 — the §12 label was WRONG):
+#   0x10000648 = NVIC_EnableIRQ  (ISER, literal 0x38003840)  <- arm fn tail-calls this
+#   0x10000684 = NVIC_DisableIRQ (ICER, literal 0x38003860)
+#   0x100006c0 = NVIC_ClearPendingIRQ (ICPR, literal 0x380038a0) <- arm fn bl's this
 #
 # Patch: redirect the suspend fn's registration call through a code cave that runs
 # the original registration fn, then enables NVIC IRQ9. --mode full additionally
@@ -41,7 +47,8 @@ BASE = 0x10000000
 SUSPEND_FN   = 0x10003d9c
 REG_CALLSITE = 0x10003de2   # bl REG_FN with r0 = descriptor 0x1000d600
 REG_FN       = 0x10003cf4   # registration: copies descriptor, per-entry arm loop
-NVIC_EN      = 0x100006c0   # NVIC_EnableIRQ (AO M3 ISER base literal 0x380038a0)
+NVIC_EN      = 0x10000648   # NVIC_EnableIRQ (AO M3 ISER literal 0x38003840) — §15 fix
+NVIC_CLR     = 0x100006c0   # NVIC_ClearPendingIRQ (ICPR literal 0x380038a0)
 IRQ9         = 9
 CAVE         = 0x10005d60   # start of 5624-byte zero pad (after build-id string)
 # seqemu anchors (docs §14): vector table at 0x10000000, IRQ n @ 0x40+4n (absolute
@@ -155,6 +162,8 @@ def build_cave(mode):
         code  = push(0x01)                       # {r0, lr}
         code += bl_encode(CAVE + len(code), REG_FN)
         code += movs(0, IRQ9)
+        code += bl_encode(CAVE + len(code), NVIC_CLR)
+        code += movs(0, IRQ9)
         code += bl_encode(CAVE + len(code), NVIC_EN)
         code += pop(0x01)                        # {r0, pc}
         return code
@@ -167,10 +176,12 @@ def build_cave(mode):
         for _ in seq:
             body += ldr_lit(4, 0) + ldr_lit(1, 0) + str_rr(1, 4)
         body += ldr_sp(0)                        # r0 = descriptor (pushed)
-        tail = (bl_encode(CAVE + len(head + body), REG_FN)
-                + movs(0, IRQ9)
-                + bl_encode(CAVE + len(head + body) + 4 + 2, NVIC_EN)
-                + pop(0x31))                     # {r0, r4, r5, pc}
+        tail = bl_encode(CAVE + len(head + body), REG_FN)
+        tail += movs(0, IRQ9)
+        tail += bl_encode(CAVE + len(head + body) + len(tail), NVIC_CLR)
+        tail += movs(0, IRQ9)
+        tail += bl_encode(CAVE + len(head + body) + len(tail), NVIC_EN)
+        tail += pop(0x31)                        # {r0, r4, r5, pc}
         code = head + body + tail
         # literal pool (word-aligned; code length is even — pad if needed)
         while (CAVE + len(code)) & 3:
@@ -202,8 +213,9 @@ def patch(data, mode):
     if tgt != REG_FN:
         raise SystemExit(f"FATAL: callsite 0x{REG_CALLSITE:x} decodes to 0x{tgt:x}, not REG_FN "
                          f"0x{REG_FN:x} — wrong blob generation? re-anchor (docs §12)")
-    if struct.unpack("<H", bytes(data[o(NVIC_EN):o(NVIC_EN) + 2]))[0] != 0x2800:
-        raise SystemExit(f"FATAL: 0x{NVIC_EN:x} prologue != cmp r0,#0 — anchor drift")
+    for fn_addr, fn_name in ((NVIC_EN, "NVIC_EN"), (NVIC_CLR, "NVIC_CLR")):
+        if struct.unpack("<H", bytes(data[o(fn_addr):o(fn_addr) + 2]))[0] != 0x2800:
+            raise SystemExit(f"FATAL: 0x{fn_addr:x} ({fn_name}) prologue != cmp r0,#0 — anchor drift")
     if mode == "seqemu":
         code, cave2, code2 = seqemu_layout()
         vec = struct.unpack_from("<I", data, IRQ9_VECTOR_OFF)[0]
@@ -258,7 +270,7 @@ def main():
         print(__doc__)
         sys.exit(2)
     fin, fout = args
-    data = open(fin, "rb").read()
+    data = open(fout if verify else fin, "rb").read()
     if verify:
         sys.exit(0 if verify_bytes(data, mode) else 1)
     out, n, cave2 = patch(data, mode)

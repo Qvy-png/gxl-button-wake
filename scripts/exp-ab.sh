@@ -114,20 +114,19 @@ echo "backstop prewrite V=$((8 * WAIT)) (~<=${WAIT}s at >=8Hz)"
 #   domain-power probe: frozen across suspend = block loses power in deep
 #   suspend (hard-wired GPIOAO wake line then must be a dedicated sampler,
 #   not this block); still running = CBUS stays powered (latch plausible).
-# Window 2 (0xc1109900 x24): covers 0xc1109940 = the register whose bit10 the
-#   BL30 IRQ1 dispatcher acks (docs §7) — the ONLY surviving crack for the
-#   press-round prediction (arm0 DARK unless hard-wired gpio_intc->AO line).
-#   Awake baseline .104 2026-12-13 07:4x: 0xc1109940 = 0x000f310c (bit10=0),
-#   static across reads; NOTE mainline DT claims gpio_intc as only 0x10 bytes
-#   (meson-gx.dtsi reg=<0x9880 0x10>) so +0xc0 sits OUTSIDE the mainline
-#   window — attribution to the intc block is BL30-side inference, the
-#   POST-RESUME readout is what settles it.
+# Window 2 (0xc1109900 x24): covers 0xc1109940 = TIMER_MUX of the CBUS timer
+#   block (timer_abcde@9940 — meson8 dtsi + BL30's own writes prove it, docs §15;
+#   the §7/§11 "wake-handshake bit10" reading was WRONG — bit10 is the TIMERE
+#   clock field). Awake baseline .104: 0x000f310c = TIMERB 1MS periodic (BL30's
+#   1 s suspend tick, reload 1000 @0x9948) + TIMERE 1US. PRE/POST value now =
+#   second CBUS domain-power probe (TIMERB counter 0x9948 continuity), NOT a
+#   wake arbiter — the press itself + exit nibble is the sole hard-wired-line arbiter.
 if [ -e /sys/kernel/gxl_wake/peek ]; then
     echo "0xc1109880 32" > /sys/kernel/gxl_wake/peek
     echo "0xc1109900 24" > /sys/kernel/gxl_wake/peek
     echo "PRE-SUSPEND gpio_intc 0xc1109880 x32:"
     dmesg | grep -A4 'peek 0xc1109880 x32:' | tail -4
-    echo "PRE-SUSPEND ack-window 0xc1109900 x24 (0xc1109940 = first word of +0040 line):"
+    echo "PRE-SUSPEND timer-window 0xc1109900 x24 (0xc1109940 TIMER_MUX = first word of +0040 line):"
     dmesg | grep -A3 'peek 0xc1109900 x24:' | tail -3
 fi
 
@@ -153,10 +152,10 @@ if [ -e /sys/kernel/gxl_wake/peek ]; then
     echo "0xc1109900 24" > /sys/kernel/gxl_wake/peek
     echo "POST-RESUME gpio_intc 0xc1109880 x32:"
     dmesg | grep -A4 'peek 0xc1109880 x32:' | tail -4
-    echo "POST-RESUME ack-window 0xc1109900 x24 (0xc1109940 = first word of +0040 line):"
+    echo "POST-RESUME timer-window 0xc1109900 x24 (0xc1109940 TIMER_MUX = first word of +0040 line):"
     dmesg | grep -A3 'peek 0xc1109900 x24:' | tail -3
     echo "   (diff vs PRE-SUSPEND lines = what BL30 wrote at suspend entry;"
-    echo "    0xc1109940 bit10 set/cleared vs baseline 0x000f310c = hard-wired-line evidence)"
+    echo "    TIMERB counter 0xc1109948 continuity across the freeze = CBUS domain-power probe)"
 fi
 echo "dmesg tail:"
 dmesg | grep -iE "gxl_wake|bl30|resume|suspend" | tail -20

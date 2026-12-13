@@ -601,3 +601,61 @@ Honest scope of seqemu: it converts "NVIC9 fires during spin2" into a wake. It d
 NOT answer whether the gpio_intc→AO NVIC9 wire is alive when CBUS is gated — same
 open hardware question the press round asks of the AO sequencer, different consumer.
 Press round arm0 (+ ir_arm awake-time arm) remains the first gate either way.
+
+## §15 0xc1109940 = TIMER_MUX (NOT a wake handshake) + NVIC FUNCTION MAP FIX (2026-12-13 09:4x tick)
+
+**The §7/§11 "CBUS wake-HANDSHAKE reg @0xc1109940, bit10 acked by the IRQ1
+dispatcher" reading is WRONG — the register is the TIMER_MUX of the CBUS timer
+block.** Consequence: the press round's recorded "hard-wired-line arbiter"
+(PRE/POST bit10 diff) arbitrates nothing; the press itself + exit nibble is now
+the SOLE arbiter of the arm0 prediction.
+
+Evidence (fleet blob, all 4 literal xrefs decoded):
+1. meson8 dtsi names the block: `timer_abcde@9940 reg=<0x9940 0x18>` (mainline
+   meson-gx.dtsi does NOT instantiate it — GXBB uses the arch timer — which is
+   exactly why the block looked "unclaimed" and invited the handshake theory).
+   Layout from drivers/clocksource/timer-meson6.c: MUX=+0x00, TIMERA=+0x04,
+   TIMERB=+0x08, TIMERC=+0x0c, TIMERD=+0x10, TIMERE=+0x14.
+2. BL30 site 0x1000407c: `TIMER_MUX |= 0x2200c` (= TIMERB_EN|TIMERB_MODE|clk
+   1MS per meson6 layout) + `*0xc1109948 = 1000` (TIMERB counter, reload 1000
+   -> a 1 s periodic tick). Site 0x10001714: sets TIMERE clk field [10:8]=1
+   (1US) + zeroes 0xc1109988.
+3. The §11 live baseline 0x000f310c decodes BIT-EXACT as TIMER_MUX: TIMERB
+   1MS periodic enabled (bits 2,3,13,17), TIMERE clk=1US (bit 8), TIMERA-D
+   enabled (bits 16-19), A/B periodic mode (bits 12,13). It is BL30's own
+   timer config, not a status word.
+4. The §11 "drifting words" are the counters: 0xc1109948 = TIMERB (reload
+   1000 = the observed constant), 0xc11098d8 = inside the GXBB watchdog block
+   (meson-gx.dtsi watchdog@98d0; 30000 = its timeout const). Both remain a
+   GOOD CBUS domain-power probe across the freeze — just not a wake ack.
+5. The registration-fn bit-0x80 branch (0x10003d4a) = `TIMER_MUX &= ~BIT(10)`
+   (TIMERE clk MSB clear) + NVIC_EnableIRQ(1); the resume-side twin (0x3884) =
+   same clear + NVIC_DisableIRQ(1). IRQ1 handler (0x10003748) stores wake slot
+   0: d380[0]=1 (method 0 = UNDEFINED bucket). NEW RE LEAD: BL30 has a
+   descriptor-bit-0x80-gated 1 s TIMERB suspend tick (IRQ1) — unexplored,
+   likely the vendor "time_out" plumbing; moot for the button until someone
+   sets bit 0x80 (nobody does — descriptor is all-zero per §10).
+
+**NVIC FUNCTION MAP CORRECTION (fixes a REAL bug in the patch blobs):**
+  0x10000648 = NVIC_EnableIRQ   (writes 0x38003840 = ISER)  <- arm fn 0x3c10 TAIL-CALLS this
+  0x10000684 = NVIC_DisableIRQ  (0x38003860 = ICER)
+  0x100006c0 = NVIC_ClearPendingIRQ (0x380038a0 = ICPR)     <- arm fn bl's this, before the enable
+The arm fn pattern is ClearPending(irq) then Enable(irq) (standard spurious-fire
+prevention). §12 recorded "NVIC_EnableIRQ 0x100006c0" — WRONG: bl30-patch.py's
+NVIC_EN pointed at ClearPending, so the previously-built nvic9/full/seqemu blobs
+cleared the pending bit but NEVER ENABLED IRQ9 — the seqemu candidate was a
+no-op on its own critical step. FIXED in scripts/bl30-patch.py (NVIC_EN=0x648,
+new NVIC_CLR=0x6c0, cave = REG_FN + CLR(9) + EN(9), dual prologue sanity gates;
+also fixed --verify reading the INPUT file instead of the patched one — it
+could never have printed True). All three blobs rebuilt + --verify PASS +
+caves disasm-checked; gxlimg encrypt->FIP->boot0 pipeline re-run and re-verified
+(bl2/bl301/bl31/bl33 byte-identical vs factory, bl30 decrypt round-trip md5
+match, @AML@0x210 OK, boot0 differs from factory ONLY inside the FIP region).
+New MD5s (~/re-blobs/gxl-bl30/MD5SUMS): nvic9 341f0232, full 84628efa, seqemu
+b68a6ee3, boot0-button 381f589b, boot0-button-seqemu 6ddf56c3.
+
+Press-round forensics impact: exp-ab.sh peek windows UNCHANGED (still cover
+gpio_intc regs + both counter probes) but the verdict text now labels window 2
+as the timer/CBUS-power probe it is. arm0 prediction stands, minus its escape
+hatch: descriptor all-zero + NVIC9 never enabled => DARK unless the AO hardware
+listens to gpio_intc independently of the NVIC — only the physical press settles it.

@@ -57,6 +57,25 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 10:0x): boards unchanged (.136/.197 DARK —
+   .197 not re-probed, no power cycle; .104/.178 UP old-vrtc-ko-live suspend-refused)
+   — critical path unchanged: .136 return → V=1024 rung → press rounds. **PRESS-ROUND
+   ARBITER #2 KILLED + PATCH BLOB BUG FIXED (this tick, docs §15): 0xc1109940 is
+   TIMER_MUX of the CBUS timer block (timer_abcde@9940 per meson8 dtsi; BL30's own
+   writes prove the layout: TIMERB 1MS periodic reload 1000 @0x9948 = its 1 s
+   suspend tick, TIMERE 1US; live baseline 0x000f310c decodes bit-exact) — the §7/§11
+   "wake-handshake bit10 ack" was a misread of timer setup code. arm0 prediction now
+   stands with NO escape hatch: DARK unless AO HW listens to gpio_intc independently
+   of NVIC — only the physical press settles it. CORRECTION cascade: NVIC map fixed
+   (0x648=Enable/ISER, 0x684=Disable/ICER, 0x6c0=ClearPending/ICPR — §12 had Enable
+   mislabeled at 0x6c0) ⇒ bl30-patch.py NVIC_EN was calling ClearPending: ALL
+   previously-built patch blobs NEVER enabled IRQ9 (seqemu candidate was self-neutralizing).
+   Tool fixed (cave = REG_FN+CLR(9)+EN(9), dual sanity gates; --verify bug fixed too —
+   it read the input file, could never pass), all 3 blobs rebuilt + verify PASS +
+   repack pipeline re-proven byte-exact (new MD5SUMS: seqemu b68a6ee3, boot0-button-seqemu
+   6ddf56c3). NEW RE LEAD logged: descriptor bit-0x80 branch = TIMERB-tick IRQ1 enable
+   (wake slot 0) — vendor time_out plumbing, unexplored, moot while descriptor all-zero.
+   Still NEW SCOPE awaiting user; press round arm0 stays first gate.**
 ## CURRENT BLOCKER (revised 2026-12-13 09:3x): boards unchanged (.136/.197 DARK —
    .197 UART echo-dead re-probed, no power cycle; .104/.178 UP old-vrtc-ko-live
    suspend-refused) — critical path unchanged: .136 return → V=1024 rung → press
@@ -1565,6 +1584,45 @@ stage-1 rerun w/ uart-stamp.py.
    (0xc1109940 PRE/POST diff = hard-wired-line arbiter); .197 power cycle →
    stage-1 rerun w/ uart-stamp.py; user decision on BL30-patch scope — IF DARK,
    seqemu (docs §14c) is now the ready candidate, NOT the dead 0xf8 sweep.
+
+## TICK 2026-12-13 09:4x→10:0x (.104/.178 UP old-vrtc-ko suspend-refused, .136/.197
+   dark — ping sweep at tick start, no power cycle): board-independent —
+   **§15 DELIVERED: press-round arbiter register KILLED (it is TIMER_MUX) + NVIC map
+   correction exposed and fixed a real bug in every patch blob built so far.**
+   - AUDIT motivation: §11 had found the neighbors of 0xc1109940 are free-running
+     counters with reload consts — suspicious for a "wake handshake". Cross-checked
+     meson8 dtsi (`timer_abcde@9940 reg=<0x9940 0x18>`) + mainline timer-meson6.c
+     register layout, then decoded ALL FOUR fleet-blob xrefs to 0xc1109940: every
+     one is timer programming (TIMERB 1MS periodic + reload 1000 @0x9948 = BL30's
+     1 s suspend tick; TIMERE 1US; the registration-fn "ack" branch = TIMERE clk
+     field clear + NVIC_EnableIRQ(1)). The live baseline 0x000f310c decodes
+     bit-exact as TIMER_MUX. §7/§11 handshake reading DEAD — docs §15.
+   - CONSEQUENCE: arm0 press-round prediction loses its escape hatch (the
+     "hard-wired line crack" was a phantom); press + exit nibble is now the sole
+     arbiter. exp-ab.sh verdict text re-labeled (peek windows kept: TIMERB counter
+     0x9948 + watchdog counter 0x98d8 continuity = solid CBUS domain-power probe).
+   - NVIC FUNCTION MAP (from arm fn 0x3c10 tail: bl 0x6c0 then b.w 0x648 with the
+     same r0 = ClearPending-then-Enable pattern): 0x10000648=Enable(ISER @0x38003840),
+     0x10000684=Disable(ICER), 0x100006c0=ClearPending(ICPR @0x380038a0). §12's
+     "NVIC_EnableIRQ 0x100006c0" was WRONG ⇒ bl30-patch.py's cave enabled nothing.
+     FIX: NVIC_EN=0x648 + NVIC_CLR=0x6c0, cave = REG_FN + CLR(9) + EN(9) (matches
+     arm-fn pattern, prevents stale-pending spurious fire); dual prologue sanity
+     gates; ALSO fixed --verify (was reading the input file — could never pass).
+   - BLOBS REBUILT + RE-VERIFIED end-to-end: all 3 modes --verify PASS, cave disasm
+     checked (nvic9 20 B, full 64 B, seqemu 96 B + handler cave 32 B + vector
+     redirect), gxlimg encrypt→FIP→boot0 pipeline re-run: bl2/bl301/bl31/bl33
+     byte-IDENTICAL vs factory, bl30 decrypt round-trip md5 match, @AML@0x210 OK,
+     boot0 differs from factory ONLY inside FIP. New MD5SUMS in ~/re-blobs/gxl-bl30
+     (seqemu blob b68a6ee3, boot0-button-seqemu 6ddf56c3). NO board write — still
+     NEW SCOPE awaiting user.
+   - NEW RE LEAD (logged, not chased): descriptor bit-0x80 gates the TIMERB-tick
+     IRQ1 enable (IRQ1 handler stores wake slot 0 = method UNDEFINED) — smells like
+     the vendor "time_out"/AUTO(7) plumbing; unexplored, moot while the descriptor
+     stays all-zero.
+   NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first
+   (arbiter = press + exit nibble ONLY now); .197 power cycle → stage-1 rerun
+   w/ uart-stamp.py; user decision on BL30-patch scope — IF DARK, the FIXED
+   seqemu blob (docs §14c + §15) is the ready candidate.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
