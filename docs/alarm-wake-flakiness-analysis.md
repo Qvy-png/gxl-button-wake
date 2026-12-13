@@ -262,3 +262,33 @@ Stage-1 serial rerun are otherwise unchanged.
 State: .136 DARK (5th power cycle owed; on-disk fully armed, board-side
 /root/exp-g.log will independently confirm the V=32768 entry stamp + readback on
 next boot), .197 DARK (4th cycle owed), .104/.178 UP + safe (old-ko refuse mode).
+
+## 2026-12-13 03:3x — consolidated model + press-round backstop redesign
+
+**Model ledger after the V=32768 DARK:** pure-M4 (8 Hz, unbounded field) is dead;
+TWO composite models survive every data point: **M4+T1** (8 Hz tick + 15-bit
+field) and **M2+T1** (32.768 kHz tick + 15-bit field — the 01:4x "M2 dead"
+verdict assumed an unbounded field; 32768=0x8000 overflow rescues it). The rate
+is pinned at only ONE point: V=8 -> ~1.0 s span (overhead unsplit, so true rate
+>= ~8 Hz, upper bound open). The V=1024 rung discriminates all three outcomes:
+~128 s span => M4+T1 (rate pinned at 2nd point); ~1 s span => M2+T1 (rate is
+the fast clock, all practical durations are ms); DARK => T2 (value window) —
+only the last costs a power cycle.
+
+**CONSEQUENCE (kit bug found by this audit): the exp-ab.sh RTC backstop was
+actively broken for press rounds.** `wakealarm +8` writes countdown 8 => fires
+~1 s after entry => the board wakes BEFORE the user's press; worse, the "press
+window <= 8 s" doctrine was built on the dead seconds model. FIXED: exp-ab.sh
+backstop = ko `debug` PRE-WRITE V = 8*WAIT (wakealarm cleared; fixed ko skips
+the suspend write => pre-write survives — the exact mechanism the V=8 rung
+proved). Failure directions are benign: if the true rate is faster than 8 Hz
+the backstop fires EARLY (invalid test, board safe); it can never fire later
+than WAIT. Trust gate upgraded to a register-level probe (arm 300 -> reg!=0,
+clear -> reg==0) that discriminates stock / old-patched / fixed-live in one
+shot without dyndbg. Runbook §0/§1 + exp-f-prod recommendation updated (a plain
+60 s alarm = ~7.5 s wake under any surviving model — it validates nothing).
+
+State: .136 DARK (5th cycle owed), .197 DARK (4th; UART re-probed echo-dead
+03:3x), .104/.178 UP old-ko-live (suspend refuses = safe). NEW tooling:
+scripts/uart-stamp.py — per-line host-clock-stamped UART capture (ms), closes
+the stage-1-rerun "no arrival timestamps" caveat; smoke-tested on ttyUSB0.

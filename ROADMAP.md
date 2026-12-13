@@ -57,6 +57,12 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 03:3x): .136 + .197 DARK awaiting user power
+   cycles (UART .197 re-probed echo-dead). .104/.178 UP but old-ko-live (suspends
+   REFUSE = safe). Critical path unchanged: .136 return → V=1024 rung (now ALSO the
+   rate discriminator across M4+T1 vs M2+T1 vs T2 — see docs §03:3x) → press rounds
+   with the REDESIGNED pre-write backstop (the old ≤8s wakealarm backstop woke the
+   board in ~1s — kit bug fixed this tick). Was:
 ## CURRENT BLOCKER (revised 2026-12-13 03:2x): .136 DARK — M4 self-wake FAILED
    (V=32768 never fired, >12 min past latest predicted window) ⇒ M4 falsified,
    15-bit-field theory T1 leads (see docs §03:2x). .136 power cycle owed (5th);
@@ -950,6 +956,42 @@ NEXT-BOOT CHECKLIST for aml-2:
    pins 8 Hz at a 2nd point) vs T2 (dark again); .197 power cycle (4th) → Stage-1
    serial rerun; then EXP-A/B press rounds. Unattended-backstop ceiling if T1:
    ~4095 s (68 min) at 8 Hz.
+
+## TICK 2026-12-13 03:3x→03:4x (.104/.178 UP, .136/.197 dark — .197 UART re-probed
+   echo-dead, no power cycle): board-independent — **PRESS-ROUND BACKSTOP KIT BUG
+   FOUND + FIXED + stamped-UART tooling delivered.**
+   - AUDIT FINDING: the exp-ab.sh RTC backstop (`wakealarm +8`) is BROKEN by the
+     23:5x tick-model discovery — countdown 8 fires ~1 s after entry, waking the
+     board BEFORE the user's press window; the whole "press within ~5 s of
+     suspend" doctrine in docs/exp-runbook.md §1 was built on the dead seconds
+     model. Tomorrow's press rounds would have been invalid-by-design.
+   - FIX: exp-ab.sh backstop = ko `debug` PRE-WRITE V = 8*WAIT (wakealarm cleared
+     → fixed ko skips its suspend write → pre-write survives; mechanism proven by
+     the V=8 rung). Failure directions benign: true rate >= 8 Hz ⇒ fires AT OR
+     BEFORE WAIT s (early = invalid test, board-safe; never late). WAIT ceiling
+     4095 s (T1 15-bit field). Trust gate UPGRADED from dmesg-marker to a
+     register-level probe (arm 300 → reg!=0, clear → reg==0) — one shot
+     discriminates stock / old-patched 985e62b9 / fixed 96027d8d live variant
+     (no dyndbg needed). Refusal branch + verdict key (nibble 6=button, 7=backstop)
+     re-worded. sh/bash -n clean.
+   - Runbook §0.2/§1 rewritten to the new model; recommended order now:
+     first-boot → deploy+reboot → accept-vrtc → **V=1024 rung (exp-g --prewrite
+     1024)** → press rounds WAIT=60. exp-f-prod 60 gate marked SUPERSEDED (a plain
+     60 s alarm = ~7.5 s wake under every surviving model — validates nothing).
+   - MODEL LEDGER (docs §03:3x): pure-M4 dead but M2+T1 (32.768 kHz + 15-bit
+     field) SURVIVES — the 01:4x "M2 dead" verdict assumed an unbounded field.
+     Rate pinned at only ONE point (V=8 → ~1.0 s, overhead unsplit). V=1024 rung
+     now discriminates THREE ways: ~128 s ⇒ M4+T1 (8 Hz confirmed), ~1 s ⇒ M2+T1
+     (fast clock; all durations ms), DARK ⇒ T2. Only the last costs a cycle.
+   - NEW `scripts/uart-stamp.py`: per-line host-clock-stamped UART capture (ms
+     resolution, unbuffered per-line flush, O_NONBLOCK deadline-safe, smoke-tested
+     on ttyUSB0) — closes the .197 stage-1-rerun caveat ("capture had no arrival
+     timestamps ⇒ cannot prove ms-vs-60s"). Arm with
+     `python3 -u scripts/uart-stamp.py /dev/ttyUSB0 <log> 900` BEFORE the freeze.
+   NEXT: user power cycles → .136: first-boot battery + V=8-span journal re-read
+   (queued 02:1x) → V=1024 rung (user-present) → press rounds with new backstop;
+   .197: stage-1 rerun WITH uart-stamp.py (settles ms-vs-60s wake on rouge-c);
+   .104/.178 pick up fixed ko at next natural boot (refuse-mode safe until then).
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)

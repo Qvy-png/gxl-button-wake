@@ -7,16 +7,21 @@
 # `cat /sys/kernel/gxl_wake/exit` + dmesg give the EXP-D forensics.
 #
 # SAFETY: no board-side recovery net exists (wdt dies in suspend, proven
-# 2026-12-12). The RTC backstop alarm is armed at wait_s <= 8 ONLY —
-# longer alarms have never been proven to fire (15/25/240s all failed).
-# If wait_s > 8 this script refuses: a lost wake then costs a user
-# power-cycle.
-# CRITICAL (2026-12-12 21:4x): even <=8s is NOT trustworthy with the STOCK
-# vrtc driver live — aml-1 bricked on an 8s stock backstop (H1: stock writes
-# the HW countdown only at suspend; entry latency can eat the window). The
-# backstop is only a net when the PATCHED ko (0001 refusal + 0002 arm-time
-# write) is LIVE — verified functionally below, not by disk md5 (initramfs
-# trap: disk patched + stock live is the exact brick configuration).
+# 2026-12-12). BACKSTOP MODEL REVISED 2026-12-13 03:3x: the old `wakealarm +N`
+# form is DEAD as a press-window net — the VRTC countdown reg ticks at ~8 Hz
+# (EXP-G stage 2: V=8 woke in ~1.0 s), so an "8 s" alarm wakes the board ~1 s
+# after entry, BEFORE the user can press. New form: ko `debug` PRE-WRITE of
+# V = 8*WAIT with wakealarm clear (fixed ko: alarm_time==0 -> driver skips its
+# suspend write -> pre-write survives, proven by the V=8/V=32768 rungs).
+# Rate is only pinned at ONE point (V=8 -> ~1 s), so true rate >= 8 Hz:
+# the backstop fires AT OR BEFORE WAIT seconds — early wake = invalid test but
+# board-safe (benign), never late. Sole residual risk = "mid-range values never
+# fire" (theory T2) — that is exactly what the V=1024 rung on .136 tests; until
+# it passes, press rounds stay USER-PRESENT (power adapter in hand).
+# CRITICAL: requires the FIXED vrtc ko (96027d8d, clear-on-disable live) —
+# the old 985e62b9 leaves a stale alarm_time that re-arms or refuses at suspend.
+# Verified FUNCTIONALLY below (arm->reg!=0, clear->reg==0), not by md5
+# (initramfs trap: disk fixed + old-live is the exact brick configuration).
 set -e
 
 ARM=$1
@@ -25,10 +30,10 @@ KO=${KO:-/root/gxl-wake-test.ko}
 LOG=/root/exp-ab.log
 
 if [ "$ARM" != 0 ] && [ "$ARM" != 6 ]; then
-    echo "usage: exp-ab.sh <arm0|arm6> [wait_s<=8]"; exit 1
+    echo "usage: exp-ab.sh <arm0|arm6> [wait_s]  (wait_s = backstop seconds, fires <=wait_s)"; exit 1
 fi
-if [ "$WAIT" -gt 8 ] 2>/dev/null; then
-    echo "REFUSED: backstop alarm must be <=8s (only proven-fire duration)"; exit 1
+if [ "$WAIT" -gt 4095 ] 2>/dev/null; then
+    echo "REFUSED: V=8*WAIT would exceed the 15-bit countdown field (T1 ceiling ~4095 s)"; exit 1
 fi
 
 exec >>"$LOG" 2>&1
@@ -45,47 +50,52 @@ lsmod | grep -q gxl_wake_test || insmod "$KO"
 # isn't loaded, suspend has NO alarm write path at all -> guaranteed brick.
 [ -e /sys/class/rtc/rtc0/wakealarm ] || { echo "FATAL: no /sys/class/rtc/rtc0/wakealarm — meson-vrtc module not loaded"; exit 1; }
 
-# TRUST GATE (2026-12-12 21:4x): functional proof the PATCHED vrtc is live
-# before relying on the backstop. 0002 writes the HW countdown at alarm-SET
-# time (stock: only at suspend), so a far-future arm + marker grep identifies
-# the live variant without suspending. Alarm cleared immediately after
-# (harmless while awake — vrtc has no IRQ to fire it).
-echo "file rtc-meson-vrtc.c +p" > /sys/kernel/debug/dynamic_debug/control 2>/dev/null || true
+# TRUST GATE (2026-12-13 03:3x, register-level — replaces the dmesg-marker probe):
+# arm 300 s -> reg must go non-zero (0002 arm-time write; stock leaves 0),
+# clear     -> reg must go 0    (0002-FIX clear; old 985e62b9 leaves stale count).
+# One probe discriminates stock / old-patched / fixed-live. The FIXED clear is
+# what makes the pre-write backstop survive (alarm_time==0 -> driver skips its
+# suspend-time write), so this gate is load-bearing for the whole net.
+[ -e /sys/kernel/gxl_wake/debug ] || { echo "FATAL: gxl-wake-test ko not live (no debug attr)"; exit 1; }
 rtcwake -m no -s 300
 sleep 1
-if dmesg | grep -q "alarm armed at set time"; then
-    echo "VRTC live = PATCHED — backstop trustworthy"
+REG_ARM=$(( $(cat /sys/kernel/gxl_wake/debug) ))
+echo 0 > /sys/class/rtc/rtc0/wakealarm
+sleep 1
+REG_CLR=$(( $(cat /sys/kernel/gxl_wake/debug) ))
+if [ "$REG_ARM" -ne 0 ] && [ "$REG_CLR" -eq 0 ]; then
+    echo "VRTC live = FIXED (arm->reg $REG_ARM, clear->reg $REG_CLR) — pre-write backstop will survive"
 else
-    echo "FATAL: live vrtc looks STOCK — the <=8s backstop is NOT trustworthy"
-    echo "       (this is exactly how aml-1 bricked on 8s, H1 entry-latency)."
-    echo "       Run deploy-vrtc-patch.sh + reboot first. FORCE=1 overrides at"
-    echo "       the cost of a possible user power-cycle."
+    echo "FATAL: live vrtc fails the functional clear probe (arm=$REG_ARM clear=$REG_CLR)."
+    echo "       arm==0 => STOCK live; clear!=0 => old-patched 985e62b9 live."
+    echo "       Deploy the FIXED ko (96027d8d) + reboot first (initramfs-verified)."
+    echo "       FORCE=1 overrides at the cost of a possible user power-cycle."
     echo 0 > /sys/class/rtc/rtc0/wakealarm
     [ "${FORCE:-0}" = 1 ] || exit 1
 fi
-echo 0 > /sys/class/rtc/rtc0/wakealarm
-echo "file rtc-meson-vrtc.c -p" > /sys/kernel/debug/dynamic_debug/control 2>/dev/null || true
 
 echo "exit_reg before: $(cat /sys/kernel/gxl_wake/exit)"
 [ "$ARM" = 6 ] && echo 6 > /sys/kernel/gxl_wake/arm
 
-# backstop: short RTC alarm so a lost wake still returns the board
-echo "+$WAIT" > /sys/class/rtc/rtc0/wakealarm 2>/dev/null \
-    || echo "$(($(date +%s) + WAIT))" > /sys/class/rtc/rtc0/wakealarm
-echo "wakealarm: $(cat /sys/class/rtc/rtc0/wakealarm 2>/dev/null)"
+# backstop (NEW FORM): pre-write V = 8*WAIT ticks. Rate floor ~8 Hz (V=8 woke
+# in ~1.0 s) => fires AT OR BEFORE WAIT s; early wake = invalid test, board-safe.
+echo $((8 * WAIT)) > /sys/kernel/gxl_wake/debug
+echo "backstop prewrite V=$((8 * WAIT)) (~<=${WAIT}s at >=8Hz)"
 
 echo "suspending $(date -Is)"
 if ! systemctl suspend; then
-    # With the patched vrtc ko an elapsed backstop alarm REFUSES the suspend
-    # (that is the safety net working, not a bug). The button test is invalid.
-    echo "=== $(date -Is) SUSPEND REFUSED by logind — backstop alarm likely"
-    echo "    elapsed during suspend entry (patched-vrtc refusal = H1 caught)."
-    echo "    Button test INVALID — re-run."
+    # With the fixed ko and wakealarm cleared a refusal should NOT happen; if it
+    # does, a stale alarm_time is live (old ko) — the trust gate missed it.
+    echo "=== $(date -Is) SUSPEND REFUSED by logind — unexpected with pre-write"
+    echo "    backstop (stale alarm_time? old ko live?). Button test INVALID — re-run."
     echo 0 > /sys/class/rtc/rtc0/wakealarm 2>/dev/null || true
     echo "=== DONE (refused)"
     exit 2
 fi
-# resumed (or alarm woke us)
+# resumed (by press or by backstop)
+# VERDICT KEY: exit nibble 6 (POWER_KEY) = button wake; 7 (AUTO) = backstop/tick
+# wake — if no press happened, or the wake came <=~1 s after entry, the rate is
+# faster than 8 Hz and the press window was too short (retry with bigger WAIT).
 echo "=== $(date -Is) RESUMED boot_id=$(cat /proc/sys/kernel/random/boot_id)"
 echo "exit after: $(cat /sys/kernel/gxl_wake/exit)"
 echo "dmesg tail:"
