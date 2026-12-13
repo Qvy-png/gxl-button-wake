@@ -134,5 +134,71 @@ Consequences:
 2. exit_reg (0xc810023c) remains the only AP-visible wake forensics channel
    (already proven working — EXP-D).
 3. The §3 design lead stands unchanged: gpio_intc-channel descriptor via the SMC
-   route; EXP-C's blind AO-block peek at 0xc81009880 stays the only (risky)
+   route; EXP-C's blind AO-block peek at 0xc8109880 stays the only (risky)
    direct-register contingency.
+
+## 7. FULL WAKE-ARMING MECHANISM DECODED (tick 2026-12-13 04:5x→05:1x)
+
+Mailbox command handler @0x1000272c (entry: reads cmd word @0xda83c42c;
+cmd = bits[7:0], subfield = bits[22:20]; arg blocks 0xd9013a00 / 0xd9013800
+written by BL31 from SMC args). Dispatch: 0xc1/0xc2 = BL30-RAM read/write
+primitives (0x16b0/0x177c), 0xc3 = 0x30f0 (wake-source transfer), 8 =
+"system cmd %d" (byte 0 → enqueue SUSPEND into ring @0x10009290, byte 1 →
+reboot path), 4/0xc0/0xc6/0xf0-0xf2 = misc.
+
+**CORRECTION to §2: the "6" in "process command 00000006" is the SUSPEND CMD
+CODE, not the wake reason.** The suspend fn @0x5288(r0=reason) writes
+{[0x1000d400]=6, [0x1000d404]=reason} itself; the reason rides as the fn arg.
+
+Descriptor block (BL30 IRAM 0x1000d600, filled by BL31 via mailbox cmd 0xc3):
+word0 = wait-flag (BL30: -1 armed → BL31 clears at real suspend → wake path
+sets 1), word1 +0x1000d604 = SOURCE BITMASK, +0x1000d608 = entry count,
+entries @+0xc stride 0x1c: +4 mode, +8 selector, +0x14 AO-IRQ, +0x18 edge.
+Registration fn 0x508c copies it to ctrl block 0x100094a0, then per matching
+entry dispatches via 0x5078:
+* selector==0 → **0x4fb4 = gpio_intc CHANNEL arming**: guard `irq-8 <= 3` ⇒
+  **AO NVIC IRQ 8..11 = CBUS gpio_intc channels 0..3** — the SAME block
+  mainline irq-meson-gpio drives (EDGE_POL @0xc1109880: bit ch = edge,
+  bit ch+8 = falling; mainline also requires BIT(31) unlock). r2=2 sets
+  edge+falling. **BL30 NEVER writes PIN_SEL (0xc1109884, 8 bits/ch) — the
+  vendor kernel muxes PIN_SEL at boot.**
+* selector!=0 → 0x4f10 = AO secure wake enable (0xc8100084) for IRQ 46/47.
+Fixed bitmask branches in 0x508c: bit 0x4→NVIC 42 (wifi), bit 0x100→NVIC 45
+(power key), bit 0x200→NVIC 23 (eth), bit 0x80→CBUS 0xc1109940 bit10 ack.
+
+Wake IRQ handlers (vector table, all stubs → slot setter 0x4ab4 writes
+`irq` to 0x1000d380[method]): IRQ8→1 CHARGING, **IRQ9→2 REMOTE**, IRQ10→3 RTC,
+IRQ11→4 BT, IRQ23→10 ETH, IRQ42→5 WIFI, IRQ45→6 POWER_KEY, IRQ46→7 AUTO,
+IRQ47→8 CEC. Classifier 0x4bd0 NVIC-disables {8..11,46,47} after wake; the
+method lands in 0x100094a4 → exit_reg nibble (§3).
+
+**EXP-C IS DEAD**: literal scan shows BL30 touches ONLY the CBUS block
+(0xc1109880/884/88c, 0xc1109940) — the inferred AO mirror 0xc8109880 is never
+referenced anywhere in the image. GPIO wake rides CBUS gpio_intc channels.
+
+**NEW LEADING HYPOTHESIS H-IR (button wake via REMOTE channel):**
+REMOTE(2) ↔ IRQ9 ↔ channel 1 — and GPIOAO_7 IS the vendor IR line (input 7).
+If BL31 maps SMC reason=2 to the REMOTE descriptor bit/entry, BL30 arms
+channel 1 for wake and our button on GPIOAO_7 wakes the box. Two gaps found
+and closed this tick:
+1. Mainline gave our button channel 0 (find_first_zero_bit), so channel 1's
+   PIN_SEL still muxes input 0 → ko gained `ir_arm` attr: muxes ch1←input 7
+   + EDGE_POL ch1 edge/falling + BIT(31) unlock (idempotent with BL30's own
+   write). New ko md5 **ffc8fc9d5b83e161b2fcb91e8bbc3600** (supersedes
+   186f1998; first-boot.sh ledger + artifacts/ updated; deployed + attr
+   verified live on .104).
+2. `exp-ab.sh` now supports `arm2` (ir_arm + SMC reason=2); verdict nibble 2
+   = REMOTE wake (6 = POWER_KEY pad, 7 = backstop).
+IRQ45 (arm6 path) is a DEDICATED power-key input, not a GPIO channel — likely
+the SoC PWR_ON pad; arm6 stays as the second press-round variant.
+
+REMAINING UNKNOWN (encrypted): bl31.img (magic 0x12348765, Amlogic-encrypted)
+holds the SMC→mailbox/descriptor translation — whether reason=2/6 actually
+produce the REMOTE/POWER_KEY descriptor is the last unverified link and is
+exactly what EXP-B arm2/arm6 press rounds test empirically.
+
+Repro addendum: key fns — mailbox handler 0x272c | slot-setter 0x4ab4 |
+channel-arm 0x4fb4 | AO-wake-arm 0x4f10 | entry-dispatch 0x5078 |
+suspend 0x5288 | register 0x508c. Sweep tool: scripts/bl30-dis.py
+(strings|xref|func|nvic|imm|sweep; NOTE robust-sweep required — capstone's
+generator stops at the first bad encoding, fixed this tick).

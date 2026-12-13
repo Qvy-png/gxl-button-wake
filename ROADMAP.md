@@ -57,6 +57,15 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 05:1x): boards unchanged (.136/.197 DARK,
+   .104/.178 UP old-vrtc-ko-live suspend-refused) — but the button-wake design
+   got a NEW PRIMARY PATH from BL30 RE §7: REMOTE(2)↔AO IRQ9↔CBUS gpio_intc
+   channel 1, and GPIOAO_7 IS the vendor IR line. EXP-B press round now runs
+   arm2 FIRST (ko `ir_arm` muxes ch1←input7 — mainline gave the button ch0 and
+   BL30 never writes PIN_SEL), arm6 second (dedicated power-key pad). Last
+   unverified link = BL31's SMC→descriptor mapping (bl31.img encrypted) —
+   only the press round can settle it. Critical path unchanged: .136 return →
+   V=1024 rung → press rounds (now arm2|arm6|arm0 battery, one suspend each).
 ## CURRENT BLOCKER (revised 2026-12-13 04:4x): unchanged boards (.136/.197 DARK,
    .104/.178 UP old-ko-live) — critical path unchanged: .136 return → V=1024 rung.
    Queued BL30 wake-block probe CLOSED NEGATIVE (see TICK 04:2x): AO IRAM is NOT
@@ -1066,13 +1075,49 @@ NEXT-BOOT CHECKLIST for aml-2:
    NEXT: unchanged — .136 power cycle → V=1024 rung → press rounds (EXP-B first if
    V-rung passes); .197 power cycle → stage-1 rerun w/ uart-stamp.py.
 
+## TICK 2026-12-13 04:5x→05:1x (.104/.178 UP old-vrtc-ko suspend-refused, .136/.197
+   dark — no power cycle): board-independent — **BL30 WAKE-ARMING MECHANISM FULLY
+   DECODED (docs/bl30-re-findings.md §7) → new PRIMARY button-wake hypothesis H-IR.**
+   - Tooling: NEW tracked `scripts/bl30-dis.py` (strings/xref/func/nvic/imm/sweep).
+     Found+fixed the sweep bug that had silently truncated earlier passes: capstone's
+     disasm generator STOPS at the first bad encoding → robust chunked sweep now
+     covers the whole image (earlier §2/§4 conclusions survive; §6 xref-empty result
+     was this bug).
+   - CORRECTION: "process command 00000006" = SUSPEND CMD CODE written by BL30 itself
+     (0x1000d400 block), NOT the wake reason. Mailbox handler @0x272c fully decoded
+     (cmd word @0xda83c42c, arg blocks 0xd9013a00/0xd9013800; cmd 8 = system cmd:
+     0→queue suspend, 1→reboot).
+   - Descriptor block = 0x1000d600 {wait-flag, BITMASK, count, entries[0x1c]};
+     registration fn 0x508c arms per bitmask/entry: **AO NVIC IRQ 8..11 = CBUS
+     gpio_intc channels 0..3** (arm fn 0x4fb4 writes EDGE_POL bit ch | ch+8 at
+     0xc1109880 — same regs mainline irq-meson-gpio owns). BL30 NEVER writes
+     PIN_SEL (vendor kernel muxes at boot) and NEVER touches the inferred AO
+     mirror 0xc8109880 ⇒ **EXP-C formally DEAD**.
+   - **H-IR: REMOTE(2) ↔ IRQ9 ↔ channel 1, and GPIOAO_7 IS the vendor IR line.**
+     SMC reason=2 may arm exactly our button's input — raised as EXP-B primary
+     variant (arm6/POWER_KEY = dedicated pad, likely unwired to GPIOAO_7).
+     Last unverified link = BL31 SMC→descriptor mapping (bl31.img encrypted,
+     magic 0x12348765) — press round settles it empirically.
+   - KIT: ko `ir_arm` attr added (muxes ch1←input7 + EDGE_POL edge/falling +
+     BIT(31) unlock — closes the PIN_SEL gap mainline left on ch0); rebuilt md5
+     **ffc8fc9d** (supersedes 186f1998; first-boot.sh ledger + artifacts/ updated),
+     deployed + attr-verified LIVE on .104. `exp-ab.sh` gained `arm2` mode
+     (ir_arm + SMC reason=2; verdict nibble key now 2=REMOTE-wake, 6=POWER_KEY,
+     7=backstop). sh/bash -n clean.
+   NEXT: unchanged — .136 power cycle → V=1024 rung → press rounds, now running
+   the arm2|arm6|arm0 battery (one suspend each, backstop pre-write V=8*WAIT);
+   .197 power cycle → stage-1 rerun w/ uart-stamp.py.
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
-2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?
-   PASS path pre-staged: v3 DTB with ao-wake node already built (artifacts/dtb/,
-   see 20:0x tick) — deploy v3 + gxl-ao-wake.ko, no build needed.
-3. EXP-C: if B fails — ko ioremaps 0xc81009880, readback proves block; arm ch0 (PIN_SEL=7,
-   EDGE_POL falling, clear STATUS), then repeat B.
+2. EXP-B: test ko: `arm_smccc_smc(0x82000042, R, 0, 0)` pre-suspend + suspend → press → wake?
+   REVISED 2026-12-13 05:1x per BL30 RE §7: run R=2 (REMOTE→gpio_intc ch1, needs ko
+   `ir_arm` PIN_SEL mux first — exp-ab.sh arm2 does both) FIRST, then R=6 (POWER_KEY→
+   dedicated pad, no GPIO routing). PASS path pre-staged: v3 DTB with ao-wake node
+   already built (artifacts/dtb/, see 20:0x tick) — deploy v3 + gxl-ao-wake.ko.
+3. ~~EXP-C~~ DEAD 2026-12-13 05:1x: BL30 never references the inferred AO mirror
+   0xc8109880 anywhere in the image; GPIO wake rides the CBUS gpio_intc block
+   (0xc1109880) that mainline already drives. No blind AO peek needed.
 4. ~~EXP-D~~ DONE 2026-12-12 23:3x (see TICK): nibble=7 (AUTO) after alarm wake on 3/3 runs,
    exit_reg rewritten per wake; side-discovery: freeze was ms-scale ⇒ alarm-units model M2.
 5. EXP-E: RTC duration ladder (5/8/15/25s) with exit_reg reads — may explain the ≤8s ceiling.

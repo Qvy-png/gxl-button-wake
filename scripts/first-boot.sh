@@ -15,7 +15,7 @@ DEPLOY=0
 for a in "$@"; do [ "$a" = "--deploy" ] && DEPLOY=1; done
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-KO_TEST_MD5=186f19986fb6e84612e3dc619c685e13
+KO_TEST_MD5=ffc8fc9d5b83e161b2fcb91e8bbc3600
 KO_VRTC_MD5=96027d8d6afddf2a5136eb97649d6263
 
 # single ssh round-trip: the boards are flaky, minimize connections

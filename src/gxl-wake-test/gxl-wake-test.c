@@ -233,6 +233,55 @@ static ssize_t peek_store(struct kobject *k, struct kobj_attribute *a,
 static struct kobj_attribute peek_attr = __ATTR_WO(peek);
 
 /*
+ * ir_arm — EXP-B' (SMC reason=2 REMOTE) pre-arm, added 2026-12-13 05:0x.
+ * BL30 RE (docs/bl30-re-findings.md §7): REMOTE(2) <-> AO NVIC IRQ9 <->
+ * CBUS gpio_intc channel 1 (arm fn 0x4fb4: ch = irq-8, writes EDGE_POL
+ * bit ch | bit ch+8 at 0xc1109880). BL30 NEVER programs PIN_SEL — the
+ * vendor kernel does that at boot. Mainline irq-meson-gpio gave our
+ * button channel 0 (find_first_zero_bit), so channel 1 still muxes its
+ * default input. This attr routes ch1 <- input 7 (GPIOAO_7) and sets
+ * edge+falling (idempotent with BL30's own write, and includes the
+ * BIT(31) unlock mainline requires). Usage: echo 1 > ir_arm, then
+ * `echo 2 > arm` (SMC), then suspend. Verdict nibble 2 = REMOTE wake.
+ */
+#define CBUS_INTC_BASE		0xc1109880UL
+#define CBUS_EDGE_POL		0x00
+#define CBUS_PIN_SEL_BANK0	0x04
+#define IR_WAKE_CH		1
+#define IR_WAKE_INPUT		7
+
+static ssize_t ir_arm_store(struct kobject *k, struct kobj_attribute *a,
+			    const char *buf, size_t len)
+{
+	unsigned long on;
+	void __iomem *base;
+	u32 pol, sel, npol, nsel;
+
+	if (kstrtoul(buf, 0, &on) || on != 1)
+		return -EINVAL;
+
+	base = ioremap(CBUS_INTC_BASE, 8);
+	if (!base)
+		return -ENOMEM;
+
+	pol = readl(base + CBUS_EDGE_POL);
+	sel = readl(base + CBUS_PIN_SEL_BANK0);
+	/* PIN_SEL: 8 bits per channel (mainline REG_PIN_SEL_SHIFT) */
+	nsel = (sel & ~(0xFF << (IR_WAKE_CH * 8))) |
+	       (IR_WAKE_INPUT << (IR_WAKE_CH * 8));
+	/* EDGE_POL: unlock BIT(31), edge BIT(ch), falling BIT(ch+8) */
+	npol = pol | BIT(31) | BIT(IR_WAKE_CH) | BIT(IR_WAKE_CH + 8);
+	writel(nsel, base + CBUS_PIN_SEL_BANK0);
+	writel(npol, base + CBUS_EDGE_POL);
+	pr_info("ir_arm: pin_sel0 0x%08x->0x%08x edge_pol 0x%08x->0x%08x (ch%d<-input%d falling)\n",
+		sel, readl(base + CBUS_PIN_SEL_BANK0),
+		pol, readl(base + CBUS_EDGE_POL), IR_WAKE_CH, IR_WAKE_INPUT);
+	iounmap(base);
+	return len;
+}
+static struct kobj_attribute ir_arm_attr = __ATTR_WO(ir_arm);
+
+/*
  * EXP-C convenience: arm AO channel 0 for GPIOAO_7 falling edge using the
  * meson8 register semantics (PIN_03_SEL ch0 byte = 7, EDGE_POL bit0|bit16).
  * Only meaningful if the peek/poke write-readback already proved the block.
@@ -289,6 +338,7 @@ static struct attribute *wake_test_attrs[] = {
 	&ao_poke_attr.attr,
 	&ao_arm_attr.attr,
 	&peek_attr.attr,
+	&ir_arm_attr.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(wake_test);

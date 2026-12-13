@@ -1,8 +1,16 @@
 #!/bin/sh
 # EXP-A/B/D driver for a live bench board (run as root ON the board).
-# Usage: exp-ab.sh <arm0|arm6> <wait_s>
+# Usage: exp-ab.sh <arm0|arm2|arm6> <wait_s>
 #   arm0 = EXP-A (naked suspend, BL30 watches AO GPIO unconditionally?)
 #   arm6 = EXP-B (SMC 0x82000042 POWER_KEY_WAKEUP before suspend)
+#   arm2 = EXP-B' (SMC reason=2 REMOTE — BL30 RE 2026-12-13 04:5x: AO NVIC
+#          IRQ 8-11 = CBUS gpio_intc channels 0-3, and REMOTE(2)->IRQ9=channel 1.
+#          GPIOAO_7 IS the vendor IR line, and the button DTB already allocates
+#          a gpio_intc channel with PIN_SEL->input 7 at boot. If BL31 maps
+#          reason=2 to the REMOTE descriptor bit, the channel arms for wake and
+#          our button wakes the box. Check which channel mainline gave line 7:
+#          cat /proc/interrupts | grep meson-gpio-irqchip — irq32 hwirq tells
+#          the channel (hwirq 7 = input 7; channel = position in 64-71 block).)
 # After the box wakes (jumper GPIOAO_7->GND by user, or RTC backstop),
 # `cat /sys/kernel/gxl_wake/exit` + dmesg give the EXP-D forensics.
 #
@@ -29,8 +37,8 @@ WAIT=${2:-8}
 KO=${KO:-/root/gxl-wake-test.ko}
 LOG=/root/exp-ab.log
 
-if [ "$ARM" != 0 ] && [ "$ARM" != 6 ]; then
-    echo "usage: exp-ab.sh <arm0|arm6> [wait_s]  (wait_s = backstop seconds, fires <=wait_s)"; exit 1
+if [ "$ARM" != 0 ] && [ "$ARM" != 2 ] && [ "$ARM" != 6 ]; then
+    echo "usage: exp-ab.sh <arm0|arm2|arm6> [wait_s]  (wait_s = backstop seconds, fires <=wait_s)"; exit 1
 fi
 if [ "$WAIT" -gt 4095 ] 2>/dev/null; then
     echo "REFUSED: V=8*WAIT would exceed the 15-bit countdown field (T1 ceiling ~4095 s)"; exit 1
@@ -75,7 +83,14 @@ else
 fi
 
 echo "exit_reg before: $(cat /sys/kernel/gxl_wake/exit)"
-[ "$ARM" = 6 ] && echo 6 > /sys/kernel/gxl_wake/arm
+if [ "$ARM" = 2 ]; then
+    # EXP-B' REMOTE route: BL30 arms gpio_intc CHANNEL 1 for IRQ9 but never
+    # touches PIN_SEL (vendor kernel muxes it at boot; mainline gave our
+    # button channel 0). ir_arm muxes ch1<-input7 + edge/falling first.
+    echo 1 > /sys/kernel/gxl_wake/ir_arm
+    echo "ir_arm done (dmesg | grep ir_arm for reg delta)"
+fi
+[ "$ARM" != 0 ] && echo "$ARM" > /sys/kernel/gxl_wake/arm
 
 # backstop (NEW FORM): pre-write V = 8*WAIT ticks. Rate floor ~8 Hz (V=8 woke
 # in ~1.0 s) => fires AT OR BEFORE WAIT s; early wake = invalid test, board-safe.
@@ -93,7 +108,8 @@ if ! systemctl suspend; then
     exit 2
 fi
 # resumed (by press or by backstop)
-# VERDICT KEY: exit nibble 6 (POWER_KEY) = button wake; 7 (AUTO) = backstop/tick
+# VERDICT KEY: exit nibble 6 (POWER_KEY) or 2 (REMOTE = arm2 channel route)
+# = button wake; 7 (AUTO) = backstop/tick
 # wake — if no press happened, or the wake came <=~1 s after entry, the rate is
 # faster than 8 Hz and the press window was too short (retry with bigger WAIT).
 echo "=== $(date -Is) RESUMED boot_id=$(cat /proc/sys/kernel/random/boot_id)"
