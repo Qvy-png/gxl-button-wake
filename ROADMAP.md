@@ -57,6 +57,12 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 03:2x): .136 DARK — M4 self-wake FAILED
+   (V=32768 never fired, >12 min past latest predicted window) ⇒ M4 falsified,
+   15-bit-field theory T1 leads (see docs §03:2x). .136 power cycle owed (5th);
+   on its return run the V=1024 rung FIRST (T1: fires ~128 s = rate pinned;
+   T2: dark again). .197 DARK (4th cycle owed). .104/.178 UP but run
+   the OLD ko live (stale alarm_time ⇒ suspends REFUSE = safe). Was:
 ## CURRENT BLOCKER (revised 2026-12-13 02:1x): .136 DARK (EXP-G stage-2 V=32768 —
    M4 predicts SELF-WAKE ~02:55 CET: value/8 s = 68 min; CHECK BEFORE power cycle,
    it is a free M4 confirmation) + .197 DARK (4th cycle owed). .104/.178 UP but run
@@ -933,9 +939,17 @@ NEXT-BOOT CHECKLIST for aml-2:
      00:48-boot 985e62b9 ⇒ their suspends REFUSE = safe, unchanged from 02:1x).
    - V=1024 rung invocation pre-verified against exp-g.sh arg form:
      `FORCE=1 scripts/exp-g.sh 192.168.1.136 --prewrite 1024` (positional MODE/V).
-   NEXT: watcher verdict → if ALIVE within window: M4 CONFIRMED (record rate), run
-   V=1024 rung on .136 (safe under every live theory), then idle for press rounds;
-   if TIMEOUT: M4 falsified → field-width theory leads, .136 power cycle owed.
+   - **WATCHER VERDICT (03:22): .136 NEVER SELF-WOKE — M4 FALSIFIED at V=32768.**
+     Polled 02:34→03:22 (watcher + direct pings + ARP INCOMPLETE); >12 min past the
+     latest entry+4096 s window, phy-relink proven-working on this board's wired
+     end0 ⇒ alarm genuinely never fired. Leading theory **T1: 15-bit countdown
+     field** (32768 = 0x8000 = first out-of-field value ⇒ BL30 parses 0 = no alarm;
+     register readback proves the WRITE, not the PARSE). Alt T2: small-value window.
+     Full analysis + data table: docs/alarm-wake-flakiness-analysis.md §03:2x.
+   NEXT: user power-cycles .136 (5th) → V=1024 rung discriminates T1 (fires ~128 s,
+   pins 8 Hz at a 2nd point) vs T2 (dark again); .197 power cycle (4th) → Stage-1
+   serial rerun; then EXP-A/B press rounds. Unattended-backstop ceiling if T1:
+   ~4095 s (68 min) at 8 Hz.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)

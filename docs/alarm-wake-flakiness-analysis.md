@@ -213,3 +213,52 @@ Follow-up when .136 returns (self-wake ~02:55 or power cycle): pull the V=8 run'
 exact PM stamps from its now-persistent journal (`journalctl -k --since ...` of
 that boot) as a second independent read of the 1.046 s span, then run the V=1024
 rung to pin the rate.
+
+## 2026-12-13 03:2x — M4 FALSIFIED AT V=32768: the countdown field is NARROWER than 16 bits
+
+The M4 (~8 Hz tick) self-wake prediction for .136 was checked continuously
+(m4-watch.sh + direct pings) from 02:34 through 03:22:36. Verdict: **DARK — never
+woke.** Timing margin: the V=32768 suspend entry cannot be later than the 01:39
+tick's own +420 s poll end (~02:0x), so entry <= ~02:02; M4 predicted wake at
+entry + 4096 s <= ~03:10; the board was still ARP-INCOMPLETE at 03:22 — >12 min
+past the latest possible window, with phy-relink proven-working on .136's wired
+end0 (it answered pings within seconds after the V=8 resume in the same boot).
+Not a deaf-wake: the alarm genuinely never fired.
+
+Data table (healthy-resume boards only; .197/.178 cases confounded, see 01:4x):
+| value written to 0xc81000a8 | readback | fired? | observed span |
+|---|---|---|---|
+| 7-8 (stock suspend-time write, EXP-D x2 on .104) | — | YES | 1.2 / 1.4 s |
+| 8 (ko prewrite, .136) | 0x00000008 | YES | 1.046 s |
+| 32768 (ko prewrite, .136) | 0x00008000 | **NO (>80 min)** | — |
+
+=> A CONSTANT tick rate is DEAD: 8 Hz fits the small values but predicts the
+32768 wake that did not happen; 1 Hz is dead at V=8 (1.046 s << 8 s); 32.768 kHz
+was killed at 01:4x. The rate model must be value-dependent OR the value is
+truncated before BL30 consumes it.
+
+**Leading theory T1 — 15-bit countdown field:** 32768 = 0x8000 is EXACTLY the
+first value outside a 15-bit field; if BL30 masks the reg to bits [14:0], the
+effective countdown written was 0 = "no alarm" -> never fires, while the 32-bit
+register readback still shows 0x8000 (the readback gate proves the WRITE landed,
+not what BL30 PARSED). T1 explains every row above with rate = 8 Hz for all
+in-field values. Alt T2 — a small-value window (only countdowns <= ~8 fire):
+revives the old duration-ceiling model as a VALUE ceiling; T1 and T2 are
+indistinguishable at V=32768 but split cleanly at V=1024.
+
+**Discriminator queued (V=1024 rung, needs .136 power cycle first):**
+- T1: 1024 fits any field >= 11 bits -> fires at 1024/8 = **128 s** (8 Hz re-probe
+  at a second point = rate pinned).
+- T2: 1024 > window -> DARK again (one more power cycle).
+If T1 confirms, the 0003 conversion patch = secs x 8 with a clamp at 32767
+(max ~68 min alarm) — and the historical .178-240 s / .197-60 s DARKs stay
+explained by board identity (both fit in a 15-bit field and should have fired).
+
+Consequences for the fleet: unattended RTC backstops are trustworthy ONLY for
+durations <= ~4095 s (8 Hz x 15-bit max = 68 min ceiling) once 0001+0002 are
+live — pending the V=1024 confirmation. EXP-A/B press rounds and the .197
+Stage-1 serial rerun are otherwise unchanged.
+
+State: .136 DARK (5th power cycle owed; on-disk fully armed, board-side
+/root/exp-g.log will independently confirm the V=32768 entry stamp + readback on
+next boot), .197 DARK (4th cycle owed), .104/.178 UP + safe (old-ko refuse mode).
