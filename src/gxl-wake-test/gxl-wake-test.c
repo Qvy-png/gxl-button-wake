@@ -194,6 +194,45 @@ static ssize_t ao_poke_store(struct kobject *k, struct kobj_attribute *a,
 static struct kobj_attribute ao_poke_attr = __ATTR_WO(ao_poke);
 
 /*
+ * Generic physical-address peek — added 2026-12-13 for the BL30 secmon probe.
+ * The live fleet DT reserves 2 MiB at 0x10000000 as "secmon@10000000"
+ * (meson-gx.dtsi reserved-memory) — the BL31-side DRAM window. Reading it is
+ * harmless (plain DRAM, only page-allocator-excluded by the reservation).
+ * Usage: echo "0x10000000 64" > peek   (phys, word-count <= 128; dmesg out)
+ * Discriminator: if the first words match bl30.bin's vector table
+ * (0x10008400 0x100001b9 ...) the window mirrors AO IRAM; otherwise it is
+ * BL31 DRAM (mailbox/heap) — either answer is informative.
+ */
+static ssize_t peek_store(struct kobject *k, struct kobj_attribute *a,
+			  const char *buf, size_t len)
+{
+	unsigned long phys, count, i;
+	void __iomem *m;
+
+	/* kstrtoul rejects trailing text — two-arg line needs sscanf */
+	if (sscanf(buf, "%lx %lu", &phys, &count) != 2 || !count || count > 128)
+		return -EINVAL;
+
+	m = ioremap(phys & ~0x3UL, count * 4);
+	if (!m)
+		return -ENOMEM;
+	pr_info("peek 0x%08lx x%lu:\n", phys, count);
+	for (i = 0; i < count; i += 8) {
+		unsigned long j, end = min(i + 8UL, count);
+		char line[8 * 12 + 1];
+		char *q = line;
+
+		for (j = i; j < end; j++)
+			q += sprintf(q, " %08x", readl(m + j * 4));
+		*q = '\0';
+		pr_info("  +%04lx:%s\n", i * 4, line);
+	}
+	iounmap(m);
+	return len;
+}
+static struct kobj_attribute peek_attr = __ATTR_WO(peek);
+
+/*
  * EXP-C convenience: arm AO channel 0 for GPIOAO_7 falling edge using the
  * meson8 register semantics (PIN_03_SEL ch0 byte = 7, EDGE_POL bit0|bit16).
  * Only meaningful if the peek/poke write-readback already proved the block.
@@ -249,6 +288,7 @@ static struct attribute *wake_test_attrs[] = {
 	&ao_peek_attr.attr,
 	&ao_poke_attr.attr,
 	&ao_arm_attr.attr,
+	&peek_attr.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(wake_test);

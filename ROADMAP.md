@@ -57,6 +57,11 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 04:4x): unchanged boards (.136/.197 DARK,
+   .104/.178 UP old-ko-live) — critical path unchanged: .136 return → V=1024 rung.
+   Queued BL30 wake-block probe CLOSED NEGATIVE (see TICK 04:2x): AO IRAM is NOT
+   AP-visible at 0x10000000 (secmon carve-out is BL31 DRAM) ⇒ SMC route is the ONLY
+   wake-arming interface ⇒ EXP-B is now the sole button-arm path, raised priority.
 ## CURRENT BLOCKER (revised 2026-12-13 04:0x): unchanged boards (.136/.197 DARK,
    .104/.178 UP old-ko-live) — but button-wake DESIGN INPUT landed: BL30 RE complete
    (docs/bl30-re-findings.md): wake arming is AP-descriptor-driven, power-key = AO
@@ -1036,6 +1041,30 @@ NEXT-BOOT CHECKLIST for aml-2:
      Linux before trusting zeros).
    NEXT: unchanged — .136 power cycle → V=1024 rung → press rounds (backstop kit
    already redesigned 03:3x); .197 power cycle → stage-1 rerun w/ uart-stamp.py.
+
+## TICK 2026-12-13 04:2x→04:4x (.104/.178 UP old-ko-live suspend-refused, .136/.197
+   dark — .197 not re-probed, no power cycle expected 04:2x): board-independent —
+   **QUEUED BL30 WAKE-BLOCK PROBE RUN + CLOSED NEGATIVE (HW-proven, zero risk).**
+   - Pre-flight host check first: live DT (read-only ssh) shows the reservation is
+     `secmon@10000000` reg=<0x10000000 0x200000> — a 2 MiB DRAM carve-out (also in
+     worktree meson-gx.dtsi:41), and /proc/iomem agrees (`10000000-101fffff reserved`).
+     /dev/mem route tested first: EPERM (STRICT_DEVMEM blocks even reserved RAM).
+   - ko extended: generic `peek <phys> <words>` sysfs attr in gxl-wake-test.c
+     (ioremap→readl→dmesg→iounmap; sscanf two-arg parse — kstrtoul rejects trailing
+     text, first build ate EINVAL on .104, fixed+rebuilt). REBUILT md5
+     **186f19986fb6e84612e3dc619c685e13** (supersedes b56b4cb2; first-boot.sh ledger
+     + artifacts/ updated). Deployed + live on .104 (inert, rmmod-OK, exit/debug attrs
+     re-verified: exit_reg 0x03b00000, debug 0x0).
+   - VERDICT: read of 0x10000000 x64 + 0x100094a0 x32 succeeds (safe — DRAM), content
+     high-entropy and STATIC across 2 s — NOT the bl30.bin vector table (would start
+     0x10008400 0x100001b9 if AO IRAM were mirrored). ⇒ AP-side 0x10000000 = BL31
+     secure DRAM, NOT the M3's IRAM. The wake control block / mailbox / wait-flag
+     are AP-UNREACHABLE; no live readout of "what the AP armed" exists.
+   - Design consequence: SMC command stream (0x82000042) is the ONLY AP→BL30
+     wake-arming interface → EXP-B priority RAISED (sole button-arm path); exit_reg
+     stays the only wake forensics channel. Full write-up: docs/bl30-re-findings.md §6.
+   NEXT: unchanged — .136 power cycle → V=1024 rung → press rounds (EXP-B first if
+   V-rung passes); .197 power cycle → stage-1 rerun w/ uart-stamp.py.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)

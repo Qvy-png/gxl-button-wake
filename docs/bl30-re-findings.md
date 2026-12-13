@@ -107,3 +107,32 @@ key fns: suspend 0x5288 | register-wake-src 0x508c | IRQ1 dispatch 0x4c18
          resume-classify 0x4bd0 | method-slot setter 0x4ab4 | printf 0x5528
          AO-clock/PLL suspend helpers 0x4c84/0x4e2c | doorbell 0x527c
 ```
+
+## 6. PROBE VERDICT 2026-12-13 04:3x — §4 live-readout route FALSIFIED (negative, HW-proven)
+
+The queued "read wake block 0x100094a0 via ko while awake" probe was run on .104
+(gxl-wake-test ko extended with a generic `peek phys count` sysfs attr, md5 186f1998).
+
+- Live fleet DT confirms the reservation: `secmon@10000000` reg = <0x0 0x10000000 0x0
+  0x200000> (also in worktree meson-gx.dtsi:41) — a 2 MiB **DRAM** carve-out.
+- ioremap read of 0x10000000 x64 + 0x100094a0 x32: succeeds (no SError — it is DRAM,
+  safe), content is high-entropy and **static across reads 2 s apart**.
+- NOT the bl30.bin vector table (expected 0x10008400 0x100001b9 at +0 if AO IRAM were
+  mirrored there).
+
+⇒ The AP-side 0x10000000 is BL31 secure DRAM (staging/heap), NOT an alias of the
+AO-M3's private IRAM. The M3 sees its IRAM at 0x100094a0; the AP cannot reach that
+memory at all (the address is DRAM in the AP map). The wake control block, mailbox
+cmd block (0x1000d400) and suspend wait-flag (0x1000d600) from §4 are all
+**AP-unreachable**. No live readout of "what the AP armed" is possible from Linux.
+
+Consequences:
+1. The ONLY AP→BL30 wake-arming interface is the SMC command stream (0x82000042
+   reason → BL31 → mailbox → BL30 registers its own IRAM state). This *raises*
+   the value of EXP-B (does the vendor BL31 in the fleet FIP accept 0x82000042
+   and act on reason=6?) — it is the only route, not one of two.
+2. exit_reg (0xc810023c) remains the only AP-visible wake forensics channel
+   (already proven working — EXP-D).
+3. The §3 design lead stands unchanged: gpio_intc-channel descriptor via the SMC
+   route; EXP-C's blind AO-block peek at 0xc81009880 stays the only (risky)
+   direct-register contingency.
