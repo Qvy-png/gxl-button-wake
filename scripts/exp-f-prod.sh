@@ -25,7 +25,7 @@
 set -u
 IP=${1:?usage: exp-f-prod.sh <board-ip> <seconds>}
 D=${2:?usage: exp-f-prod.sh <board-ip> <seconds>}
-PATCHED_MD5=985e62b99b6b2f35a1366766bb45ab45
+PATCHED_MD5=96027d8d6afddf2a5136eb97649d6263
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=6 root@$IP"
 
 $SSH true || { echo "REFUSED: no ssh to $IP"; exit 1; }

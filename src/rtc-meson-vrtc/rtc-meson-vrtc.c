@@ -61,11 +61,6 @@ static int meson_vrtc_set_alarm(struct device *dev, struct rtc_wkalrm *alarm)
 		}
 	} else {
 		vrtc->alarm_time = 0;
-		/*
-		 * Disarm the hardware too: a stale countdown in the AO
-		 * register would otherwise fire during a later suspend.
-		 */
-		meson_vrtc_set_wakeup_time(vrtc, 0);
 	}
 
 	return 0;
@@ -76,6 +71,17 @@ static int meson_vrtc_alarm_irq_enable(struct device *dev, unsigned int enabled)
 	struct meson_vrtc_data *vrtc = dev_get_drvdata(dev);
 
 	vrtc->enabled = enabled;
+	if (!enabled) {
+		/*
+		 * The RTC core disables an alarm through this callback, not
+		 * through set_alarm (see rtc_timer_remove/rtc_alarm_disable).
+		 * Clear both the software deadline and the hardware countdown
+		 * here, otherwise a stale countdown programmed at arm time
+		 * outlives the clear and fires during a later suspend.
+		 */
+		vrtc->alarm_time = 0;
+		meson_vrtc_set_wakeup_time(vrtc, 0);
+	}
 	return 0;
 }
 

@@ -41,7 +41,7 @@ set -u
 IP=${1:?usage: exp-g.sh <board-ip> [--prewrite V]}
 MODE=${2:-stage1}
 V=${3:-}
-PATCHED_MD5=985e62b99b6b2f35a1366766bb45ab45
+PATCHED_MD5=96027d8d6afddf2a5136eb97649d6263
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=6 root@$IP"
 
 [ "${FORCE:-0}" = 1 ] || { echo "REFUSED: EXP-G can end DARK by design — run user-present with serial capture armed, then FORCE=1."; exit 1; }

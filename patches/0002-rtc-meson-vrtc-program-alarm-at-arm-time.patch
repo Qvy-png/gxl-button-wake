@@ -13,9 +13,14 @@ Android TV BSP) programs the countdown immediately in set_alarm, and
 that flow is field-proven on this silicon: a countdown written before
 the userspace freeze is latched by the AO suspend firmware at entry.
 Mirror it: write the relative countdown at arm time (the suspend-phase
-refresh keeps the absolute deadline accurate), and write 0 to the
-hardware when the alarm is disabled so a stale countdown can never
-outlive the clear.
+refresh keeps the absolute deadline accurate).
+
+The matching hardware clear belongs in alarm_irq_enable(), not in the
+disabled branch of set_alarm(): the RTC core disables an alarm through
+rtc_timer_remove() -> rtc_alarm_disable() -> alarm_irq_enable(false)
+and never calls set_alarm() on that path, so disarming in set_alarm
+would leave the stale countdown live. Clear both the software deadline
+and the hardware register there.
 
 Together with the previous patch (refuse suspend on an elapsed alarm),
 this removes the elapsed-window silent brick observed in the field:
@@ -30,7 +35,7 @@ Signed-off-by: qvy <delaguilarobin5@gmail.com>
 ---
 --- a/drivers/rtc/rtc-meson-vrtc.c
 +++ b/drivers/rtc/rtc-meson-vrtc.c
-@@ -39,10 +39,34 @@
+@@ -39,10 +39,29 @@
  	struct meson_vrtc_data *vrtc = dev_get_drvdata(dev);
  
  	dev_dbg(dev, "%s: alarm->enabled=%d\n", __func__, alarm->enabled);
@@ -58,12 +63,25 @@ Signed-off-by: qvy <delaguilarobin5@gmail.com>
 +		}
 +	} else {
  		vrtc->alarm_time = 0;
-+		/*
-+		 * Disarm the hardware too: a stale countdown in the AO
-+		 * register would otherwise fire during a later suspend.
-+		 */
-+		meson_vrtc_set_wakeup_time(vrtc, 0);
 +	}
  
  	return 0;
  }
+@@ -52,6 +71,17 @@
+ 	struct meson_vrtc_data *vrtc = dev_get_drvdata(dev);
+ 
+ 	vrtc->enabled = enabled;
++	if (!enabled) {
++		/*
++		 * The RTC core disables an alarm through this callback, not
++		 * through set_alarm (see rtc_timer_remove/rtc_alarm_disable).
++		 * Clear both the software deadline and the hardware countdown
++		 * here, otherwise a stale countdown programmed at arm time
++		 * outlives the clear and fires during a later suspend.
++		 */
++		vrtc->alarm_time = 0;
++		meson_vrtc_set_wakeup_time(vrtc, 0);
++	}
+ 	return 0;
+ }
+ 

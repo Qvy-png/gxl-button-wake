@@ -1,0 +1,16 @@
+[  859.712134] PM: suspend entry (deep)
+[  859.720510] Filesystems sync: 0.008 seconds
+[  859.721108] Freezing user space processes
+[  859.724798] Freezing user space processes completed (elapsed 0.001 seconds)
+[  859.730000] OOM killer disabled.
+[  859.733172] Freezing remaining freezable tasks
+[  859.738925] Freezing remaining freezable tasks completed (elapsed 0.001 seconds)
+[  859.744929] printk: Suspending console(s) (use no_console_suspend to debug)
+CEC cfg:0x0000
+set vddee to 0x0352mv
+set vddee to 0x0352mv
+08915c0000000000exit_reason:0x07
+set vddee to 0x042emv
+set vddee to 0x042emv
+set vddee to 0x044cmv
+set vddee to 0x044cmv

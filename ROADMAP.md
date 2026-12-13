@@ -57,9 +57,12 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
-## CURRENT BLOCKER (revised 2026-12-12 23:5x): .136 + .197 dark awaiting power cycle;
-   .104 + .178 UP. See TICK 23:2x→23:5x for the ALARM-UNITS discovery that reframes the
-   whole flakiness model. Was:
+## CURRENT BLOCKER (revised 2026-12-13 01:3x): .197 DARK again (EXP-G stage-1 resume
+   crash — 4th power cycle owed); .136 UP + fully armed with the FIXED vrtc ko
+   (clear-on-disable now proven live); .104/.178 UP but run the OLD ko live —
+   their stale elapsed alarm_time makes any suspend REFUSE (0001) until a reboot
+   picks up the staged fixed initramfs. Was:
+## CURRENT BLOCKER (2026-12-12 23:5x): .136 + .197 dark awaiting power cycle;
 ## CURRENT BLOCKER: .197 dark (EXP-F 60s brick, expected class — needs user power cycle;
    on-disk fully armed, cold boot returns it patched-live). Other 3 boards UP + PATCHED-live
    (.136 button-armed primary bench; .104/.178 ready). Was: ALL FOUR boards dark awaiting
@@ -809,6 +812,55 @@ NEXT-BOOT CHECKLIST for aml-2:
    (Stage 1 journald-backed) → Stage 2 prewrite 32768; .136 power cycle →
    EXP-A/B physical press rounds with user at bench; user pick of posting
    option A/B/C (agent does not post to external lists).
+
+## TICK 2026-12-13 00:5x→01:3x (user power-cycled .136+.197 at 00:48 → all 4 UP;
+   ended .197 DARK again): EXP-G STAGE 1 RUN (verdict: .197 WAKE-THEN-RESUME-CRASH) +
+   **PATCH 0002 CLEAR-WAS-DEAD-CODE — FOUND, FIXED, HW-VERIFIED.**
+   - first-boot batteries .197+.136: ALL-GREEN both (cold boots picked up the
+     initramfs-verified patched vrtc + button DTB v2 — pipeline works end-to-end).
+     gxl-wake-test ko (b56b4cb2) deployed LIVE on .197, UART capture armed (656B log,
+     saved artifacts/exp-g-stage1-uart-197.log), FORCE=1 exp-g.sh .197 stage 1 (60s alarm).
+   - STAGE 1 VERDICT: board suspended (mono 859.74) and the UART caught BL30
+     EXITING suspend: `exit_reason:0x07` (AUTO/time_out — the countdown DID fire)
+     + vddee resume voltage ramps, then ZERO kernel output ⇒ .197 woke but died in
+     early resume (before console restore). Candidate (a) CONFIRMED as the class of
+     .197's EXP-F DARK: NOT "long countdown never fired" — resume crash on rouge-c
+     marginal silicon. The historical duration-ceiling model (≤8s fires / ≥15s dead)
+     loses its main witness: it was likely board-identity (rouge-c resume-crashes,
+     .104/.136 resume fine), not duration. CAVEAT: capture had no per-line arrival
+     timestamps ⇒ cannot prove ms-vs-60s on .197; the RATE proof is still stage 2.
+   - **CRITICAL FINDING (the tick's real prize): patch 0002's clear-on-disable was
+     DEAD CODE.** Live probe on .197: after battery's `rtcwake -s 300` + wakealarm
+     clear, the HW alarm reg still read 0x12d (301). Source audit vs the 7.2 worktree
+     RTC core (drivers/rtc/interface.c): `echo 0 > wakealarm` → rtc_set_alarm(enabled=0)
+     → rtc_timer_remove → queue empty → **rtc_alarm_disable → ops->alarm_irq_enable
+     (false)** — the core NEVER calls set_alarm with enabled=0 via the sysfs path.
+     Consequences: (1) 0002's else-branch HW clear never ran; (2) vrtc->alarm_time
+     stays STALE after a clear → next suspend re-programs the stale countdown (ms-wake
+     under M2) or, once elapsed, 0001 REFUSES the suspend outright — which silently
+     invalidated the EXP-G stage-2 premise ("clear wakealarm → driver skips suspend
+     write") and poisons any no-alarm suspend test on a board that armed an alarm
+     since boot (incl. tomorrow's EXP-A on .104/.136 — their battery probes armed 300s!).
+   - FIX: disarm (alarm_time=0 + HW write 0) moved into meson_vrtc_alarm_irq_enable(false);
+     set_alarm else-branch back to stock. 0002 regenerated (stacks clean on 0001,
+     checkpatch --strict 0/0/0, commit message now names the core-disable path).
+     ko REBUILT md5 96027d8d6afddf2a5136eb97649d6263 (supersedes 985e62b9; ledger
+     updated in accept-vrtc/exp-f-prod/exp-g/first-boot + artifacts/).
+     BUILD BLOCKER HIT+FIXED EN ROUTE: shared rouge worktree .config was re-poisoned
+     (BTF "not set", mtime 01:20 — WiFi-loop olddefconfig-without-CROSS_COMPILE hazard
+     recurred); reseeded from .136 /boot/config per standing rule.
+   - DEPLOY + HW PROOF: .136 full deploy (INITRAMFS-VERIFIED) + warm cycle → ALL-GREEN,
+     functional clear test: arm -s 300 → reg 0x12d, `echo 0 > wakealarm` → **reg 0x0**
+     (fix proven on live silicon). .104 + .178: fixed ko staged (INITRAMFS-VERIFIED,
+     takes effect next boot — no forced cycle); until rebooted their suspends REFUSE
+     (stale elapsed alarm_time + 0001) = safe failure mode, not a brick.
+   - Stage 2 status: premise RESTORED by the fixed ko (clear now zeroes alarm_time →
+     suspend write skipped → pre-write survives). Still user-present class (DARK risk
+     if prewrite-no-latch or seconds-theory). .136 = right board for it (healthy
+     resume, wired, on-disk armed, ko live).
+   NEXT: .197 power cycle (4th) → stage 2 on .136 (V=32768 rate proof; optionally
+   V=8 prewrite-latch probe first — safe under both theories); EXP-A/B press rounds
+   on .136 with user at bench; .104/.178 pick up fixed ko at next natural boot.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)

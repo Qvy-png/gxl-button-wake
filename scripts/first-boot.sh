@@ -16,7 +16,7 @@ for a in "$@"; do [ "$a" = "--deploy" ] && DEPLOY=1; done
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KO_TEST_MD5=b56b4cb25ffc24668deca3df10f0f69e
-KO_VRTC_MD5=985e62b99b6b2f35a1366766bb45ab45
+KO_VRTC_MD5=96027d8d6afddf2a5136eb97649d6263
 
 # single ssh round-trip: the boards are flaky, minimize connections
 OUT=$(ssh -o BatchMode=yes -o ConnectTimeout=6 "root@$IP" 'sh -s' <<'REMOTE'
