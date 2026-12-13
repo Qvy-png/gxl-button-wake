@@ -57,6 +57,30 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 15:0x): **.136 DARK again (6th power cycle
+   owed — V=1024 rung suspended ~14:33:4x and never fired: STILL-DARK at +30 min,
+   watcher verdict 15:03:50). .178 UP + FULLY ARMED (cold boot picked up fixed ko
+   96027d8d — VRTC_LIVE=patched functional probe; button irq armed; WiFi-only =
+   deaf-resume risk), .197 UP (fixed ko STAGED initramfs-verified, takes next cold
+   boot; live still old 985e62b9 → its suspends REFUSE = safe), .104 dark.**
+   **V=1024 RUNG RESULT: rate model DEAD — all three §22 predictions (11 s/103 s/
+   1024 s) expired without a wake.** Fleet bl301 detect_key now FULLY DISASSEMBLED
+   (fleet blob, this tick): `time_out_ms = readl(0xc81000a8) × 100` (plain `muls`,
+   NO mask/cap), per-TIMERA-IRQ decrement via wake-slot d380[0]==1, zero →
+   wakeup_timer_clear + AUTO(7) — bit-exact vs p281 vendor source; vendor AND
+   mainline drivers write the raw value unmasked ⇒ **the ceiling is HARDWARE-side
+   (narrow AO decode of the alarm reg) or a time-window**. Clean data: V=8 FIRES
+   (~1.0 s), V=60 FIRES (.197 stage-1 serial), V=1024 NEVER, V=32768 NEVER ⇒
+   boundary in (60, 1024]. Surviving theories: **W8** (8-bit field: 0x400&0xFF=0 ✓,
+   0x8000&0xFF=0 ✓), **W10** (10-bit: 0x400→0 ✓), **WINDOW** (countdown aborted
+   after ~8–128 s — fits everything too; cf vendor suspend_timeout=6 lead).
+   NEXT DISCRIMINATOR (queued, wake-safe under W8/W10): **V=1000 rung on .136** —
+   W8 → fires ~29 s (1000&0xFF=232); W10 → fires ~125 s; WINDOW → DARK. The span
+   arbitrates W8 vs W10; only WINDOW costs a cycle. PRESS-ROUND IMPACT: backstop
+   V=8×WAIT (WAIT=60 → V=480): W8 → fires ~28 s (early but board-safe), W10 →
+   ~60 s as designed, WINDOW → NO backstop (press rounds must run user-present).
+   Kit: exp-g.sh stage-2 body RTC-var bug fixed (undefined $RTC → silent no-clear).
+   Was:
 ## CURRENT BLOCKER (revised 2026-12-13 14:0x): boards unchanged (.136/.197 DARK —
    no power cycle; .104/.178 UP refuse-safe) — critical path unchanged: .136
    return → V=1024 rung → press rounds. **§22 DELIVERED — BL301 DECRYPTED (the
@@ -2108,6 +2132,56 @@ BL30-patch scope user decision (seqemu = recommended form).
    press-battery arm0-first; .197 stage-1 rerun w/ uart-stamp.py; BL30/BL301
    patch scope user decision (bl301-native branch patch now the recommended form).
 
+
+## TICK 2026-12-13 14:2x→15:0x (FLEET RETURNED ~14:26 — user power-cycled
+   .136/.178/.197; .104 dark; ended .136 DARK again from the rung): **V=1024 RATE
+   RUNG EXECUTED — DECISIVE NEGATIVE: the §22 rate model is DEAD; new value-ceiling
+   boundary (60, 1024].**
+   - .136 first-boot battery ALL-GREEN: button irq32 armed, gpio-keys bound,
+     HandlePowerKey=ignore, **VRTC_LIVE=patched** (cold boot picked up the fixed
+     96027d8d initramfs — end-to-end pipeline proven again), phy-relink deployed,
+     AllowSuspend=yes, boost disabled. Boot forensics note: journal "boot 0"
+     spanning 01:43→14:28 was fake-hwclock mis-stamping the fresh 14:26 boot
+     (RTC resets to epoch on unplug; NTP corrected at 14:26:33) — NOT a resume;
+     the V=32768 run truly never fired (12 h dark).
+   - Census: .178 cold boot picked up the fixed ko too (disk 96027d8d + functional
+     marker) + button armed + gates green = fully-armed bench (WiFi-only, deaf
+     resume risk). .197 disk ko was old patched 985e62b9 → deploy-vrtc-patch.sh
+     run: fixed ko STAGED + INITRAMFS-VERIFIED (activates next cold boot); its
+     functional probe left a stale alarm_time (old ko dead-clear) ⇒ .197 suspends
+     REFUSE until reboot = safe.
+   - KIT FIX (committed 6b724f2): exp-g.sh stage-2 body used $RTC without defining
+     it (only stage-1 resolved it) → `echo 0 > /sys/class/rtc//wakealarm` failed
+     silently in the body. Benign this run (wakealarm empty at boot + gate cleared)
+     but a real latent hazard — stage 2 now resolves RTC by name + FATALs if absent.
+   - gxl-wake-test ko 2aaadbb9 deployed + left LIVE on .136 (deploy-test-ko.sh
+     verifies then rmmods; exp-g needs it loaded — insmod kept).
+   - **RUNG: FORCE=1 exp-g.sh .136 --prewrite 1024** — all gates passed (disk md5,
+     functional 0002 marker, readback 0x00000400), board suspended ~14:33:4x.
+     Script window 300 s expired DARK; extended watcher STILL-DARK at 15:03:50
+     (+30 min) ⇒ past even the 1024 s (10 ms tick) prediction ⇒ V=1024 NEVER FIRES.
+   - BL301 STATIC ANSWER (fleet blob, full detect_key disasm @0x1404 + literal
+     pool): `movs r4,#0x64; ldr r3,[0xc81000a8]; muls r4,r3,r4` — value×100 with
+     NO mask/cap; TIMERA branch polls wake-slot d380[0]==1 (IRQ_TIMERA_NUM=1),
+     consumes (→0xFFFFFFFF), decrements r4, at zero: bl wakeup_timer_clear +
+     exit=AUTO(7); WFI loop otherwise. Matches p281 vendor source bit-exact
+     (time_out_ms=time_out*100). Vendor aml_vrtc.c set_wakeup_time + mainline
+     driver both writel() the raw value unmasked ⇒ nothing in software narrows it.
+     ⇒ ceiling is HW-side: AO decode of the alarm reg (W8: field ≤8 bits —
+     0x400&0xFF=0 and 0x8000&0xFF=0 both explain the two DARKs; W10: 10-bit also
+     fits) or a WINDOW that aborts long countdowns (V=60 fired ~7.5 s in; V=1024
+     would need ~128 s at the 800/s rate pinned by V=8→1.046 s).
+   - Rate ledger: only ONE clean point (V=8 → ~1.0 s ⇒ ~800 decrements/s ⇒
+     TIMERA IRQ ≈ 1.25 ms — vendor comment "10 ms" NOT confirmed). V=1000 rung
+     pins rate AND width in one safe shot (see blocker).
+   - Historical re-audit: every "≥15 s dead" alarm failure was on .197
+     (resume-crash, UART-proven) or .178 (WiFi-deaf) — no clean data point ever
+     contradicted small-V firing; the duration-ceiling story fully collapses
+     into board-identity + value-ceiling.
+   NEXT: .136 power cycle → V=1000 rung (W8: ~29 s / W10: ~125 s / WINDOW: dark —
+   span arbitrates) → press rounds (backstop form decided by the rung per blocker
+   note); .197 next cold boot = fixed ko live → stage-1 rerun w/ uart-stamp.py is
+   MOOT for rate (rung covers it) — keep only as resume-crash witness if useful.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
