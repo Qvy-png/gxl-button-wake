@@ -832,3 +832,72 @@ re-arm (ko md5 ed522e98, supersedes 6bd47964; v3 DTB rebuilt 989374ba, supersede
   from .104 /boot/config + in-container olddefconfig (pahole present).
   build-ko.sh BTF guard caught it pre-build (zero bad artifacts shipped).
   Added bc to build-ko.sh package list (§18 note).
+
+## §20 (2026-12-13 13:1x tick) — deep-block register identities CORRECTED: suspend teardown is CPU-cluster-only ⇒ CBUS (gpio_intc + timers) survives suspend
+
+Motivation: §13 decoded the deep block write to 0xc1104484 as a "clk mask".
+If that gated CBUS peripheral clocks, the seqemu patch (and any gpio wake
+arming) would be physically dead — an edge could never be latched during
+suspend. Settled statically this tick (datasheet + mainline cross-check) plus
+one safe live peek on .104.
+
+1. 0xc1104484 = RESET1_LEVEL — NOT a clock register.
+   - S905X datasheet changelog v0.3 (2017-03-14): "Add register
+     RESET0_MASK~RESET7_MASK, change RESET0_LEVEL~RESET7_LEVEL address to
+     0xc11004480~0xc1100449c" — the printed address is a 33-bit typo; the real
+     block is CBUS 0xc1104480..0xc110449c. Body: "RESET1_LEVEL ... allows the
+     software to 'Hold' a reset LOW (in a reset condition). Default
+     0xFFFFFFFF." bit=0 ⇒ held in reset.
+   - Mainline mapping verified (drivers/reset/amlogic/reset-meson-common.c:30):
+     reg = id/(stride*8)*stride, bit = id%32 ⇒ RESET1 covers global reset IDs
+     32..63; LEVEL mirror at block+0x80.
+   - Deep block (0x1000394c): bic #0x3f0000 (bits 16..21) + bic #0x1fc00000
+     (bits 22..28) ⇒ holds IDs 48..60 in reset. Per
+     include/dt-bindings/reset/amlogic,meson-gxbb-reset.h those are EXACTLY
+     the A53 cluster block: SYS_CPU_0..3 (48-51), SYS_CPU_CORE_0..3 (52-55),
+     SYS_PLL_DIV (56), SYS_CPU_AXI (57), SYS_CPU_L2 (58), SYS_CPU_P (59),
+     SYS_CPU_MBIST (60).
+   - Resume fn (0x100038c8): same bits bic ⇒ delay ⇒ orr = re-assert then
+     release (reset pulse during power-up).
+2. AO registers in the same block identified (datasheet): 0xc81000e0 =
+   AO_RTI_PWR_SYS_CPU_CNTL0 (a53mp_isolate_n[3:0], cpu0_sleep), 0xc81000e4 =
+   CNTL1 (cpu sleep requests/status). Deep block orr #0x10 = sleep request;
+   resume bic = release.
+3. ⇒ The whole suspend teardown is CPU-cluster-only: HHI CPU clock
+   (0xc883c19c=0), isolate (e0/e4), cluster reset hold (RESET1_LEVEL), RAM
+   power-down (f4/f8, §14). NO CBUS peripheral gating or reset anywhere in
+   the deep block. gpio_intc has no reset line at all in the mainline map
+   (grep "gpio" in gxbb-reset.h: zero hits). Independent corroboration: DDR
+   self-refresh is held by the CBUS DDR controller — CBUS power loss would
+   drop DDR too, so CBUS must survive suspend by construction.
+4. CONSEQUENCES:
+   - seqemu patch is PHYSICALLY VIABLE: CBUS gpio_intc stays powered,
+     clocked and out of reset during suspend, so the cave-armed
+     PIN_SEL/EDGE_POL can latch a press edge. Sole remaining unknown =
+     whether the gpio_intc output is wired to AO NVIC IRQ9 (the REMOTE-wake
+     design intent) — only the press round settles it.
+   - arm0 DARK prediction unchanged but mechanism now singular: the PIN_SEL0
+     clobber (§17/§18), not CBUS death.
+   - Press-round CBUS-liveness probe upgraded: 0xc1109948 (TIMERB count) sits
+     INSIDE exp-ab.sh's existing 0xc1109900 x24 peek window — a moving value
+     PRE→POST across the freeze = direct proof CBUS kept ticking.
+5. TIMERB setup fn 0x1000407c (§16) is NOT dead code — §16 "mystery
+   {fn,5000} table: no literal consumer" CORRECTED:
+   - The {fn, deadline} callback table @0x10004bf0 (8 entries:
+     0x10000b9d/5000, 0x10001cdd/1, 0x100026e9/5000, 0x10003635/4,
+     0x1000407d/5000, 0x10004351/5000, 0x10001691/5000, 0x10002cd9/5000) is
+     reached via a pointer word @0x10005b68; dispatcher fn 0x10004134 walks
+     the table and blx's entries whose deadline field matches; called from the
+     init loop @0x4212. ⇒ TIMERB is programmed at BL30 BOOT, once.
+   - Live proof (.104, ko peek, awake): 0xc1109940 = 0x000f310c contains
+     BL30's exact TIMER_MUX |= 0x22000|0xc (TIMERB 1ms timebase + periodic +
+     enable); mainline timer-meson6 programs only the TIMERA/TIMER_E fields
+     (bits 16/12/8) — TIMERB bits are BL30's (C/D enables bits 18/19
+     unattributed, boot leftovers). 0xc1109948 read 0x032b03e8 then
+     0x032503e8 3.2 ms apart: non-zero and MOVING ⇒ TIMERB actively counting
+     ⇒ CBUS timer block alive.
+6. Registration-fn NVIC enable map completed (fleet blob, fn 0x3cf4 tail
+   @0x3d40): descriptor bit 0x80 → TIMER_MUX bic 0x400 + NVIC_EnableIRQ(1);
+   bit 4 → IRQ42 (WIFI); bit 0x100 → IRQ45 (POWER_KEY). Resume-side mirror
+   @0x3884 disables the same set (NVIC_DisableIRQ 0x684). All
+   descriptor-gated ⇒ never executes with the all-zero descriptor (§10).

@@ -57,6 +57,25 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 13:1x): boards unchanged (.136/.197 DARK —
+   no power cycle, UART re-probed silent; .104/.178 UP refuse-safe) —
+   critical path unchanged: .136 return → V=1024 rung → press rounds.
+   **§20 DELIVERED — the last physical-veto against the seqemu patch is DEAD
+   (docs/bl30-re §20): the deep block's "clk mask 0xc1104484" was a MISLABEL —
+   it is RESET1_LEVEL (datasheet changelog; printed 33-bit typo) and its bits
+   [28:16] = global resets 48..60 = the A53 cluster block ONLY (mainline
+   gxbb-reset header). Suspend teardown = CPU clock→isolate→cluster reset
+   hold→RAM power-down; NO CBUS peripheral is gated or reset (corroborated:
+   DDR self-refresh needs CBUS alive). ⇒ gpio_intc provably survives suspend,
+   the seqemu-armed channel CAN latch a press edge, and the sole remaining
+   unknown is the gpio_intc→AO-NVIC-IRQ9 wiring — press round is a clean
+   arbiter with no more firmware-side doubts. Bonus: TIMERB setup fn 0x407c is
+   boot-time via the {fn,deadline} callback table @0x4bf0 (dispatcher 0x4134,
+   §16 "no consumer" corrected), live-proven counting on .104 (0x9948 moved
+   between peeks) — and 0x9948 sits inside exp-ab.sh's existing peek window =
+   upgraded CBUS-liveness witness for the press round. Registration-fn NVIC
+   map completed (bit0x80→IRQ1, 4→IRQ42, 0x100→IRQ45). No board state changed.
+   Was:
 ## CURRENT BLOCKER (revised 2026-12-13 13:0x): boards unchanged (.136/.197 DARK —
    no power cycle, .197 UART re-probed echo-dead; .104/.178 UP refuse-safe) —
    critical path unchanged: .136 return → V=1024 rung → press rounds.
@@ -1947,6 +1966,37 @@ NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-firs
      self-contained. RTC-name resolution on .104 confirmed working (rtc1).
    NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first;
    .197 power cycle → stage-1 rerun w/ uart-stamp.py; BL30-patch scope user decision.
+
+## TICK 2026-12-13 13:0x→13:1x (.104/.178 UP refuse-safe, .136/.197 dark — ping
+   sweep + .197 UART re-probe silent, no power cycle): board-independent —
+   **§20: DEEP-BLOCK REGISTER IDENTITIES CORRECTED — CBUS SURVIVES SUSPEND,
+   seqemu patch physically viable (docs/bl30-re-findings.md §20).**
+   - The §13 "clk mask 0xc1104484" is actually RESET1_LEVEL (S905X datasheet
+     changelog v0.3; body prints a 33-bit typo 0xc11004484). Deep block bic
+     bits [28:16] = global resets 48..60 = A53 cluster block ONLY (verified
+     against mainline amlogic,meson-gxbb-reset.h + reset-meson-common.c
+     id/32 mapping). Resume fn pulses them (bic→delay→orr). 0xc81000e0/e4 =
+     AO_RTI_PWR_SYS_CPU_CNTL0/1 (isolate/sleep, datasheet). ⇒ suspend
+     teardown touches zero CBUS peripherals; gpio_intc has no reset line at
+     all; DDR self-refresh independently proves CBUS power. THE LAST PHYSICAL
+     VETO against the seqemu patch is dead — a cave-armed gpio_intc channel
+     can latch a press edge during suspend; only the IRQ9 wiring question
+     remains, which is exactly what the press round answers.
+   - TIMERB setup fn 0x407c NOT dead code: registered in the {fn,deadline}
+     callback table @0x4bf0 (reached via pointer @0x5b68, dispatcher fn
+     0x4134 called from init loop @0x4212) — §16 "no literal consumer"
+     corrected. Live proof on .104 (safe awake ko peek): 0xc1109940 carries
+     BL30's exact TIMERB bits (mainline only programs TIMERA/E fields),
+     0xc1109948 non-zero and MOVING between peeks = TIMERB counting.
+     0xc1109948 is inside exp-ab.sh's existing 0xc1109900 x24 window ⇒ press
+     round now carries a direct CBUS-clocking witness across the freeze.
+   - Registration-fn NVIC enable map completed: descriptor bit 0x80→IRQ1
+     (+TIMER_MUX bic 0x400), bit 4→IRQ42 WIFI, bit 0x100→IRQ45 POWER_KEY;
+     resume mirror disables the same set. All descriptor-gated ⇒ never runs.
+   - No board state changed (.104 peek-only). Kit untouched.
+NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first
+(now with a fully de-vetoed seqemu fallback + sharper PRE/POST reading); .197
+power cycle → stage-1 rerun w/ uart-stamp.py; BL30-patch scope user decision.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
