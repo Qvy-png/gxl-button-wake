@@ -57,6 +57,24 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 11:2x): boards unchanged (.136/.197 DARK —
+   no power cycle; .104/.178 UP refuse-safe) — critical path unchanged: .136
+   return → V=1024 rung → press rounds. **FLEET-BLOB VRTC RE-ANCHOR + TIMERB
+   DATASHEET PROOF + AWAKE-RATE PROBE KILLED (this tick, docs/bl30-re §16):
+   §04:0x "BL30 never touches alarm reg" re-verified on the FLEET blob (was
+   p212-only) — the two computed +0xa8 hits are RAM HHI-state-block refs
+   (0x10006f70), not AO MMIO; countdown consumer = HW comparator. TIMERB
+   suspend tick now DATASHEET-confirmed 1.0 s (ISA_TIMER_MUX bit table:
+   B-mux=1ms, periodic, reload 1000); IRQ1 handler = wake-slot store
+   d380[0]=1; NVIC priority table + irq→method map re-confirmed on fleet
+   blob. NEW NEGATIVE (live .104): AO VRTC block 0x80..0x9c is AP-INVISIBLE
+   (peek → synchronous external abort, board survived, [DIE] taint) ⇒ awake
+   tick-rate measurement IMPOSSIBLE — V=1024 rung stays the ONLY rate
+   discriminator. PRESS-ROUND DESIGN FLAG: if that rung shows ~1 s (M2),
+   the 15-bit field caps any backstop at ~1 s → press rounds must run
+   WITHOUT RTC backstop (runbook §1 updated); only M4 keeps V=8*WAIT usable.
+   New tracked tool scripts/bl30-alarm-scan.py. No board state changed;
+   .104 healthy post-abort (60C, ssh fine).** Was:
 ## CURRENT BLOCKER (revised 2026-12-13 11:0x): boards unchanged (.136/.197 DARK —
    no power cycle; .104/.178 UP refuse-safe) — critical path unchanged: .136
    return → V=1024 rung → press rounds. **KIT ALIGNED TO FALSIFIED SMC-ARM
@@ -1693,6 +1711,47 @@ ALIGNED TO THE FALSIFIED SMC-ARM: gxl-ao-wake REWRITTEN to resume-half only.**
   seqemu is the only remaining path, NEW SCOPE user decision).
 NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first;
 .197 power cycle → stage-1 rerun w/ uart-stamp.py.
+
+## TICK 2026-12-13 11:0x→11:2x (.104/.178 UP, .136/.197 dark — ping sweep,
+   no power cycle): board-independent — **FLEET-BLOB VRTC RE-ANCHOR CLOSED +
+   TIMERB TICK DATASHEET-PROVEN + AWAKE-RATE PROBE TESTED-AND-KILLED (docs/
+   bl30-re-findings.md §16).**
+   - AUDIT: the §04:0x "VRTC alarm reg 0xa8 never touched by BL30" verdict — the
+     load-bearing fact behind "countdown is pure HW" — had only ever been proven
+     on the p212 blob; the §12 re-anchor list didn't include it. Ran the full
+     scan on the FLEET blob (new tracked tool `scripts/bl30-alarm-scan.py`:
+     literals + computed [reg,#0xa8] + whole 0x90..0xb0 window + vector table):
+     VERDICT HOLDS — zero literals; the two computed +0xa8 hits (0x10003022 ldr,
+     0x100034b6 str) are RAM struct refs via r=0x10006f70 (the M3's HHI
+     save/restore block — code copies 0xc8836xxx clock regs at offsets 0x78..0xb4),
+     not AO MMIO. False-positive class documented.
+   - DATASHEET WIN: S905X public datasheet `ISA_TIMER_MUX` @word 0x2650 =
+     byte 0xc1109940 — the exact register BL30 programs: bits[3:2] TIMERB
+     timebase (11=1ms), bit13 periodic, bit17 enable, bits[10:8] TIMERE (001=1µs).
+     BL30 fn 0x1000407c (TIMER_MUX |= 0x22000|0xc, LOAD=1000) ⇒ suspend tick is
+     EXACTLY 1.0 s — §15 inference now datasheet-proven; live baseline
+     0x000f310c decodes bit-exact. IRQ1 handler fully decoded: wake-slot store
+     d380[0]=1 (UNDEFINED bucket); full stub family re-confirms irq→method map
+     (9→REMOTE, 0xa→RTC, 0x2d→POWER_KEY, 0x2e→AUTO...) on the fleet blob.
+     NVIC priority-init table @0x4bb4 (30 irq/prio pairs → IP regs) matches §10
+     census. Mystery {fn,5000} word table @0x4bf0: no literal consumer — logged
+     unexplored, button-irrelevant.
+   - LIVE EXPERIMENT (safe-class, .104): attempted awake tick-rate measurement —
+     peek AO VRTC block 0xc8100080 x16 → SYNCHRONOUS EXTERNAL ABORT ×4 (block
+     0x80..0x9c is AP-invisible; only 0xa8 is exposed). Board survived, healthy
+     (60 °C, ssh fine, load normal); [DIE] taint until reboot, harmless. The
+     write-context bash dies with the SEA (explains the ssh RC=255 mid-command
+     pattern). ⇒ awake rate probe IMPOSSIBLE; V=1024 rung on .136 stays the ONLY
+     rate discriminator.
+   - PRESS-ROUND DESIGN FLAG (folded into exp-runbook §1): if the rung shows
+     ~1 s ⇒ M2 (32.768 kHz) ⇒ 15-bit field caps any backstop at ~1.0 s ⇒ V=8*WAIT
+     fires in ~15 ms and self-invalidates every round — press rounds must then
+     run WITHOUT RTC backstop (user-present, adapter in hand). Only M4 (8 Hz)
+     keeps the timed backstop usable. This is now stated up-front so the session
+     plan branches correctly right after the rung.
+   NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first
+   (backstop form decided by the rung per runbook §1); .197 power cycle →
+   stage-1 rerun w/ uart-stamp.py.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)

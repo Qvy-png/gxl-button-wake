@@ -25,6 +25,11 @@ backstop as a ko `debug` PRE-WRITE V = 8*WAIT (wakealarm cleared; fixed ko
 skips its suspend write so the pre-write survives — proven by the V=8 rung).
 Rate is only pinned at ONE point, true rate >= 8 Hz ⇒ the backstop fires AT OR
 BEFORE WAIT seconds: early wake = invalid test but board-safe, never late.
+M2 CONSEQUENCE (docs/bl30-re-findings.md §16): if the V=1024 rung shows ~1 s
+(rate = 32.768 kHz), the 15-bit field caps ANY backstop at ~1.0 s — the V=8*WAIT
+pre-write fires in ~15 ms and every round self-invalidates. Then press rounds
+must run with NO RTC backstop (WAIT prompt becomes "press or power-cycle");
+only the M4 (8 Hz) branch keeps a usable timed backstop.
 Residual risk "mid-range values never fire" (T2) is what the V=1024 rung on .136
 tests — until it passes, press rounds stay USER-PRESENT (power adapter in hand).
 Message the user FIRST: "power cycle aml-2, then be ready to short GPIOAO_7→GND

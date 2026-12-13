@@ -659,3 +659,50 @@ gpio_intc regs + both counter probes) but the verdict text now labels window 2
 as the timer/CBUS-power probe it is. arm0 prediction stands, minus its escape
 hatch: descriptor all-zero + NVIC9 never enabled => DARK unless the AO hardware
 listens to gpio_intc independently of the NVIC — only the physical press settles it.
+
+## §16 FLEET-BLOB VRTC RE-ANCHOR + DATASHEET TIMER DECODE + AO BLOCK AP-INVISIBLE (2026-12-13 11:0x tick)
+
+**The §04:0x "BL30 never touches the VRTC alarm reg" verdict was p212-only — re-verified
+on the FLEET blob (3103) and it HOLDS.** Full-image scan (new one-shot: literal scan for
+0xc81000a8/0xda1000a8 + every computed `[reg,#0xa8]` + the whole VRTC window 0x90..0xb0):
+zero literals; the two computed `+0xa8` hits (ldr @0x10003022, str @0x100034b6) both use
+r3/r6 = **0x10006f70 — the M3's RAM-side HHI state block** (surrounding code saves/restores
+0xc8836xxx clock registers into struct offsets 0x78..0xb4), NOT AO MMIO. False-positive
+class documented; the countdown consumer remains hardware (AO VRTC comparator), invisible
+to firmware.
+
+**Datasheet-confirmed TIMERB suspend tick = exactly 1 s.** S905X public datasheet
+`ISA_TIMER_MUX` @word 0x2650 (×4 = 0xc1109940 — the §15 register): bits[3:2] TIMERB
+timebase (00=1µs, 01=10µs, 10=100µs, **11=1ms**), bit13 TIMERB_MODE (1=periodic),
+bit17 TIMERB_EN, bits[10:8] TIMERE select (001=1µs); TIMERB is a 16-bit auto-reload
+down-counter. BL30's config fn 0x1000407c: `TIMER_MUX |= 0x22000|0xc` (EN+periodic+1ms)
++ `TIMERB_LOAD = 1000` ⇒ 1000×1ms = 1.0 s tick — §15's reading now datasheet-proven.
+Live awake baseline 0x000f310c decodes bit-exact (B 1ms periodic+enabled, E 1µs, A/C/D
+periodic+enabled).
+
+**IRQ1 handler fully decoded**: prologue 0x1000084c (suspend-context capture) → body
+0x10003740 = `d380[method=0] = irq 1` (wake-slot store, UNDEFINED bucket) → epilogue
+0x10000b48. Whole stub family 0x37cc..0x3838 re-confirms the irq→method map on the fleet
+blob: 8→1 CHARGING, 9→2 REMOTE, 10→3 RTC, 11→4 BT, 0x2a→5 WIFI, 0x2d→6 POWER_KEY,
+0x2e→7 AUTO, 0x2f→8 CEC.
+
+**NVIC priority-init table** @0x10004bb4: 30 (irq,prio) byte pairs, consumed by
+0x10000780 (writes NVIC IP regs 0xe000e180..) — matches §10's enabled-IRQ census.
+Adjacent `{fn, arg}` word table @0x10004bf0 (8 entries, arg mostly 5000 = the §13
+"5 s AP-ack wait" magnitude; TIMERB-cfg fn is one entry): NO literal consumer found
+(priority-init uses its address only for length) — logged unexplored curiosity, does
+not affect the button path.
+
+**NEW NEGATIVE (live, .104): the AO VRTC block 0xc8100080..0x9c is AP-INVISIBLE.**
+ko generic `peek` read → synchronous external abort (recoverable; board survived all
+4 traces, but [DIE]-tainted and the writing bash context is killed — explains the
+ssh RC=255 pattern). Only 0xa8 is AP-exposed (mainline driver + ko `debug` work fine
+on it). ⇒ the "measure the free-running AO counter while awake to pin the tick rate"
+idea is DEAD — the V=1024 rung on .136 remains the ONLY rate discriminator.
+
+**Backstop design consequence (press rounds):** under M2 (32.768 kHz) the max
+achievable backstop delay = 32767 ticks ≈ 1.0 s ⇒ the planned V=8×WAIT=480 backstop
+would fire in ~15 ms and invalidate every round (board wakes before the press). Under
+M4 (8 Hz) V=480 = 60 s ✓. The V=1024 rung settles which model holds; if M2, press
+rounds must run WITHOUT an RTC backstop (user present, adapter in hand — acceptable
+for a user-present session).
