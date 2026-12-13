@@ -57,6 +57,22 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 08:2x): boards unchanged (.136/.197 DARK,
+   .104/.178 UP old-vrtc-ko-live suspend-refused) — critical path unchanged:
+   .136 return → V=1024 rung → press rounds. **FLEET-BLOB RE-ANCHOR + BL30 PATCH
+   TOOLING DELIVERED (this tick, docs §12): the whole §5-§10 RE had been done on
+   the WRONG blob — fleet boots encrypted bl30.enc (gxl_v1.1.3103, 29696B,
+   `gxlimg -t bl3x -d`), not the plaintext p212 bl30.bin (gxl_v1.1.3221). ALL
+   structural conclusions re-verified on the fleet blob (address map in §12);
+   NEW POSITIVE: fleet vector table has real IRQ8..11 handlers — IRQ9 stub writes
+   (irq=9, method=2 REMOTE) into wake-slot 0x1000d380+8, and IRQ10→(0xa,3=RTC)
+   field-confirms the §7 method map; IRQ prologue captures suspend context by
+   design ⇒ wake path exists, only NVIC9-enable missing. NEW
+   `scripts/bl30-patch.py` (nvic9|full cave modes, capstone-verified encoders,
+   anchor sanity gates) + repack pipeline PROVEN end-to-end host-side (encrypt→FIP
+   →re-extract md5 round-trip; bl2/bl301/bl31/bl33 byte-identical; boot0-button.bin
+   ready with @AML verified). Artifacts ~/re-blobs/gxl-bl30 (blobs NOT in git).
+   BL30 patch stays NEW SCOPE awaiting user — press round arm0 still the first gate.**
 ## CURRENT BLOCKER (revised 2026-12-13 07:4x): boards unchanged (.136/.197 DARK,
    .104/.178 UP old-vrtc-ko-live suspend-refused) — critical path unchanged:
    .136 return → V=1024 rung → press rounds. **PRESS-ROUND FORENSICS GAP CLOSED
@@ -1400,6 +1416,48 @@ stage-1 rerun w/ uart-stamp.py.
    NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first
    (forensics now complete: PIN_SEL clobber + ack-bit + domain-power all readable
    from the single PRE/POST diff); .197 power cycle → stage-1 rerun w/ uart-stamp.py.
+
+## TICK 2026-12-13 08:0x→08:2x (.104/.178 UP old-vrtc-ko suspend-refused, .136/.197
+   dark — ping sweep + .197 UART echo-dead re-probe, no power cycle): board-
+   independent — **FLEET BL30 BLOB IDENTITY CORRECTED + RE-ANCHORED + PATCH TOOLING
+   BUILT AND PIPELINE-PROVEN (docs/bl30-re-findings.md §12).**
+   - DISCOVERY: fleet bl30.enc is AMLC-ENCRYPTED (not plaintext as §5 assumed — that
+     assumption came from the p212 blob). gxlimg -t bl3x -d decrypts it: 29696 B,
+     `gxl_v1.1.3103-923400455-dirty` vs p212 `gxl_v1.1.3221-2cfba69` — DIFFERENT
+     GENERATION, different addresses. Every §5-§10 address was p212-only.
+   - RE-ANCHOR on the fleet blob: suspend fn 0x10003d9c, registration 0x3cf4 (bit-0x80
+     → 0xc1109940 ack branch present, §7 confirmed), arm fn 0x3c10 (PIN_SEL0 8b/ch
+     pin+10, FILTER 7<<4ch, EDGE_POL mode2 = exactly live mainline 0x20002),
+     NVIC_EnableIRQ 0x100006c0, exit_reg rewrite @0x3e60 ✓, §10 lit-scan re-ran:
+     descriptor still touched ONLY by the suspend fn. All structural verdicts HOLD.
+   - NEW POSITIVE (fleet blob): vector table IRQ8..11 have real handlers; IRQ9 stub →
+     wake-slot store (9, method=2 REMOTE) at 0x1000d380+8; IRQ10 → (0xa, 3=RTC)
+     confirms §7 map on the actual fleet firmware; IRQ prologue 0x1000084c captures
+     context when the suspend-in-progress flag is set — handlers are designed to
+     break the suspend loop. Missing link remains ONLY NVIC9-enable ⇒ patch surface
+     is tiny.
+   - TOOLING: `scripts/bl30-patch.py` — redirects suspend-fn registration call through
+     a code cave (zero pad @0x5d60): nvic9 mode (14 B: reg + NVIC_EnableIRQ(9)),
+     full mode (60 B: + direct EDGE_POL/PIN_SEL/FILTER re-arm writes for the
+     CBUS-power-loss case). Sanity gates refuse wrong-generation blobs. Thumb
+     encoders empirically verified against capstone (found+fixed 3 encoding bugs:
+     BL.W J2=bit11 not bit12; LDR/STR T1 field order; LDR-lit Align4(pc+4)); encoder
+     self-test reproduces original callsite bytes bit-exact. --verify mode added.
+   - PIPELINE PROVEN (host only, zero board risk): patched bin → gxlimg -t bl3x -c →
+     bl30-patched.enc (30208 B = original size) → gxlimg -t fip (bl2/bl301/bl31/bl33
+     from factory extract) → fip-button.bin (237568 B = original) → re-extract:
+     ALL untouched entries byte-IDENTICAL, bl30 decrypts back to patched blob (md5 ✓)
+     → boot0-button.bin = factory boot0 + FIP at block 1, @AML at 0x210 verified.
+   - ARTIFACTS: ~/re-blobs/gxl-bl30/ (bl30-fleet.bin 723c903b, nvic9 8257c859,
+     full a2a267c1, bl30-patched.enc 87836b6d, fip-button.bin 1b949c5b,
+     boot0-button.bin d5bf57a6, MD5SUMS) — vendor blobs kept OUT of git per bl31 policy.
+   - NOT DONE (deliberate): no board write, no boot test — BL30 patch is NEW SCOPE
+     awaiting user decision; press round arm0 remains the first gate (if the hard-wired
+     line is real the patch is unnecessary). Residual risk documented in §12: writer of
+     the wake-handshake [0x1000d600]=1 still unidentified (BL31/SCPI side).
+   NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first;
+   .197 power cycle → stage-1 rerun w/ uart-stamp.py; user decision on BL30-patch
+   scope if press round comes back DARK (tooling now ready either way).
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)

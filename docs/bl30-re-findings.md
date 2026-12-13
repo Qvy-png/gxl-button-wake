@@ -383,3 +383,65 @@ dedicated AO sampler); still drifting on resume ⇒ CBUS stays powered.
 earlier probe was a read-latency artifact (count landed between probes), plus the
 known ambient-IR caveat (line is the old IR input — a stray +1 with no press is
 possible; sample quietness before rounds, per 23:2x tick rule).
+
+## §12 FLEET BLOB RE-ANCHOR + PATCH TOOLING (2026-12-13 08:1x tick) — read this before trusting any §5-§10 address
+
+**The §5-§10 RE was done against the WRONG BL30.** The LibreELEC p212 `bl30.bin`
+(plaintext, 38788 B, `gxl_v1.1.3221-2cfba69`) is NOT what the fleet boots: the factory
+`backup_boot0.bin` FIP carries `bl30.enc` = AMLC-ENCRYPTED container (30208 B, payload
+29696 B) which decrypts (`gxlimg -t bl3x -d`) to `gxl_v1.1.3103-923400455-dirty` —
+an older generation, vector SP 0x10006a70 (p212: 0x10008400). The 04:0x tick's
+"p212 = the fleet's own FIP source" claim holds for the ARMBIAN REPACK pipeline inputs
+only in spirit — the actual fleet BL30 is the encrypted 3103 blob.
+
+**All structural conclusions RE-VERIFIED on the fleet blob (addresses differ, semantics identical):**
+
+| item | p212 (§5-§10) | FLEET 3103 |
+|---|---|---|
+| suspend fn | 0x10005288 | **0x10003d9c** |
+| descriptor block | 0x1000d600 | 0x1000d600 (same) |
+| mailbox cmd block | 0x1000d400 | 0x1000d400 (same) |
+| wake-slot block | — | **0x1000d380**: fn 0x3734 stores irq at +4*method |
+| registration fn | 0x508c | **0x3cf4** (copies descriptor to working blk 0x100070c0, per-entry loop, bit-0x80 ack of 0xc1109940 — §7 branch CONFIRMED) |
+| arm fn | 0x4fb4 | **0x3c10** (irq 8..11→ch 0..3; PIN_SEL0 = 8 BITS/ch ← pin+10; +0xc FILTER = 7<<4ch; EDGE_POL mode map: 0=clear both(level), 2=BIT(ch)|BIT(ch+8) = edge+falling = live mainline value 0x20002) |
+| NVIC_EnableIRQ | 0x790 | **0x100006c0** (ISER literal 0x380038a0) |
+| exit_reg rewrite | §7 | 0x3e60-0x3e7e: reads 0xc810023c, bic 0xf0000000, orr method<<28 ✓ |
+| §10 lit-scan | only suspend fn touches d600 | re-ran on fleet blob: SAME (3 sites, all in suspend fn) |
+
+**NEW — the wake path for our button EXISTS in the fleet blob (vector table):**
+IRQ8/9/10/11 have real handlers 0x37d5/0x37f1/0x380d/0x3829 (others = default 0x16f).
+IRQ9 stub → prologue 0x1000084c → trampoline 0x37e8 = `movs r0,#9; movs r1,#2; b 0x3734`
+→ stores 9 at 0x1000d380+8 (method slot 2 = REMOTE). IRQ10 → (0xa, 3=RTC) — §7 method
+map field-confirmed. The IRQ prologue 0x1000084c bumps a per-IRQ counter and, when a
+suspend-in-progress flag (base 0x10006178 +0xc84) is set, captures xPSR/EXC_RETURN —
+i.e. the handler design EXPECTS IRQs to break the suspend loop. Only missing link
+stays: NVIC IRQ9 never enabled (§10 census holds for fleet: init enables are elsewhere).
+
+**PATCH TOOLING DELIVERED: `scripts/bl30-patch.py`** (host-side only, NOT approved for
+any board write). Redirects the suspend fn's `bl REG_FN` @0x10003de2 through a code cave
+in the 5624-B zero pad @0x10005d60 that runs the original registration then
+`NVIC_EnableIRQ(9)`. Two modes: `nvic9` (14 B cave, relies on mainline's boot-time
+PIN_SEL/EDGE_POL surviving suspend) and `full` (60 B cave, also re-writes EDGE_POL=0x20002,
+PIN_SEL0=0x73a, FILTER=0x70 first — for the CBUS-loses-power case the press round's
+drifting-counter probe will detect). Safety gates: callsite must decode to REG_FN,
+NVIC prologue must match, cave must be zero. All Thumb encodings empirically verified
+against capstone (BL.W J2 = bit11; LDR/STR T1 = 0x6800|(Rn<<3)|Rt; LDR-lit Align4(pc+4));
+encoder self-test reproduces the original callsite bytes bit-exact.
+
+**REPACK PIPELINE PROVEN end-to-end (host only):**
+`gxlimg -t bl3x -c bl30-patched.bin bl30-patched.enc` (30208 B = original size) →
+`gxlimg -t fip --bl2 bl2.sign --bl30 patched.enc --bl301 --bl31 --bl33 fip-button.bin`
+(237568 B = original size) → re-extract: bl2/bl301/bl31/bl33 byte-IDENTICAL, bl30.enc
+decrypts to the patched blob (md5 round-trip ✓) → `boot0-button.bin` = factory boot0
+with FIP overwritten at block 1, @AML magic at 0x210 byte-identical to factory.
+Artifacts (vendor blobs, NOT in git): `~/re-blobs/gxl-bl30/` + MD5SUMS
+(bl30-fleet.bin 723c903b, nvic9 8257c859, full a2a267c1, boot0-button d5bf57a6).
+
+**Residual risks before ANY hardware application (user decision still pending):**
+1. Writer of the wake-handshake [0x1000d600]=1 that exits the suspend spin is still
+   unidentified (not BL30 code per lit-scan — likely BL31 mailbox/SCPI side or AO HW);
+   the patch enables the IRQ but the full wake sequence needs a boot test.
+2. BL30 runs before u-boot: a bad patch = fully dark board, recovery = reflash boot0
+   from SD/UART (proven pipeline exists, .197 has UART).
+3. The press round (arm0) is still FIRST: if the hard-wired gpio_intc→AO line exists
+   (0xc1109940 bit10 ack hint), no patch is needed at all.
