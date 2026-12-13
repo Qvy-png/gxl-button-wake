@@ -7,7 +7,7 @@
 # verdict either way (ms-wake + resume logs = woke-and-crashed class; silence =
 # never fired). USER-PRESENT REQUIRED (power adapter in hand) — FORCE=1 enforces.
 #
-# STAGE 1 (default): plain `rtcwake -m no -s 60` + suspend (EXP-F rerun WITH
+# STAGE 1 (default): plain `rtcwake -d /dev/$RTC -m no -s 60` + suspend (EXP-F rerun WITH
 #   UART forensics this time).
 #   M2 predicts: wake in ~2ms (60 ticks), board survives -> EXP-F's DARK was
 #     candidate (a): woke-in-ms + resume crash on marginal rouge-c silicon.
@@ -49,12 +49,13 @@ $SSH true || { echo "REFUSED: no ssh to $IP"; exit 1; }
 DISK=$($SSH 'K=/usr/lib/modules/$(uname -r)/kernel/drivers/rtc/rtc-meson-vrtc.ko; [ -f "$K" ] && md5sum "$K" | cut -d" " -f1 || echo none')
 [ "$DISK" = "$PATCHED_MD5" ] || { echo "REFUSED: on-disk vrtc ko $DISK != patched — run deploy-vrtc-patch.sh + reboot first"; exit 1; }
 LIVE=$($SSH 'D=/sys/kernel/debug/dynamic_debug/control
+RTC=$(for r in /sys/class/rtc/rtc*; do grep -q meson-vrtc "$r/name" 2>/dev/null && basename "$r"; done | head -1)
 if ! echo "file rtc-meson-vrtc.c +p" > "$D" 2>/dev/null; then echo NODYNDBG; exit 0; fi
-echo 0 > /sys/class/rtc/rtc0/wakealarm
-rtcwake -m no -s 300
+echo 0 > /sys/class/rtc/$RTC/wakealarm
+rtcwake -d /dev/$RTC -m no -s 300
 sleep 1
 if dmesg | grep -q "alarm armed at set time"; then echo MATCH; else echo STOCK-LIVE; fi
-echo 0 > /sys/class/rtc/rtc0/wakealarm
+echo 0 > /sys/class/rtc/$RTC/wakealarm
 echo "file rtc-meson-vrtc.c -p" > "$D" 2>/dev/null
 true' | tail -1)
 [ "$LIVE" = "MATCH" ] || { echo "REFUSED: live vrtc probe = $LIVE (need patched-live)"; exit 1; }
@@ -71,7 +72,7 @@ LOG=/root/exp-g.log
 exec >>"$LOG" 2>&1
 echo "=== $(date -Is) EXP-G stage2 prewrite V=$D"
 [ -e /sys/kernel/gxl_wake/debug ] || { echo "FATAL: ko debug attr gone"; exit 1; }
-echo 0 > /sys/class/rtc/rtc0/wakealarm
+echo 0 > /sys/class/rtc/$RTC/wakealarm
 echo "$D" > /sys/kernel/gxl_wake/debug
 RB=$(cat /sys/kernel/gxl_wake/debug)
 echo "debug reg: wrote $D readback $RB (must be 0x$(printf '%x' "$D") — latch-while-awake proven 23:5x tick)"
@@ -111,9 +112,10 @@ D=$1
 LOG=/root/exp-g.log
 exec >>"$LOG" 2>&1
 echo "=== $(date -Is) EXP-G stage1 d=$D (UART capture MUST be running)"
-[ -e /sys/class/rtc/rtc0/wakealarm ] || { echo "FATAL: rtc0 gone"; exit 1; }
-echo 0 > /sys/class/rtc/rtc0/wakealarm
-rtcwake -m no -s "$D"
+RTC=$(for r in /sys/class/rtc/rtc*; do grep -q meson-vrtc "$r/name" 2>/dev/null && basename "$r"; done | head -1)
+[ -n "$RTC" ] || { echo "FATAL: no meson-vrtc rtc device"; exit 1; }
+echo 0 > /sys/class/rtc/$RTC/wakealarm
+rtcwake -d /dev/$RTC -m no -s "$D"
 echo "suspending $(date -Is)"
 systemctl suspend
 sleep 6

@@ -1,6 +1,6 @@
 #!/bin/bash
 # exp-f-prod.sh <board-ip> <seconds> — EXP-F in PRODUCTION form: plain
-# `rtcwake -m no -s D` + suspend, NO gxl-wake-test.ko pre-write needed
+# `rtcwake -d /dev/$RTC -m no -s D` + suspend, NO gxl-wake-test.ko pre-write needed
 # (patch 0002 programs the AO countdown at arm time — the vendor flow).
 #
 # This is the acceptance test for patches 0001+0002 and the gate that
@@ -35,12 +35,13 @@ if [ "$DISK" != "$PATCHED_MD5" ]; then
     exit 1
 fi
 LIVE=$($SSH 'D=/sys/kernel/debug/dynamic_debug/control
+RTC=$(for r in /sys/class/rtc/rtc*; do grep -q meson-vrtc "$r/name" 2>/dev/null && basename "$r"; done | head -1)
 if ! echo "file rtc-meson-vrtc.c +p" > "$D" 2>/dev/null; then echo NODYNDBG; exit 0; fi
-echo 0 > /sys/class/rtc/rtc0/wakealarm
-rtcwake -m no -s 300
+echo 0 > /sys/class/rtc/$RTC/wakealarm
+rtcwake -d /dev/$RTC -m no -s 300
 sleep 1
 if dmesg | grep -q "alarm armed at set time"; then echo MATCH; else echo STOCK-LIVE; fi
-echo 0 > /sys/class/rtc/rtc0/wakealarm
+echo 0 > /sys/class/rtc/$RTC/wakealarm
 echo "file rtc-meson-vrtc.c -p" > "$D" 2>/dev/null
 true' | tail -1)   # tail -1: rtcwake banner pollutes stdout — verdict is the LAST line (fix 22:5x)
 # NOTE 2026-12-12 21:4x: this gate used srcversion — VACUOUS-BLOCKING: neither
@@ -72,7 +73,9 @@ LOG=/root/exp-f-prod.log
 exec >>"$LOG" 2>&1
 echo "=== $(date -Is) EXP-F-PROD start d=$D"
 
-[ -e /sys/class/rtc/rtc0/wakealarm ] || { echo "FATAL: no /sys/class/rtc/rtc0/wakealarm — vrtc module not loaded"; exit 1; }
+RTC=$(for r in /sys/class/rtc/rtc*; do grep -q meson-vrtc "$r/name" 2>/dev/null && basename "$r"; done | head -1)
+RTC=$(for r in /sys/class/rtc/rtc*; do grep -q meson-vrtc "$r/name" 2>/dev/null && basename "$r"; done | head -1)
+[ -n "$RTC" ] || { echo "FATAL: no meson-vrtc rtc device — vrtc module not loaded"; exit 1; }
 
 # best-effort dyndbg: makes the 0002 arm-time marker visible AND captures the
 # driver's alarm_secs prints (same forensics EXP-E wants)
@@ -85,16 +88,16 @@ else
 fi
 
 MARK_BEFORE=$(dmesg | grep -c "alarm armed at set time" || true)
-echo 0 > /sys/class/rtc/rtc0/wakealarm
+echo 0 > /sys/class/rtc/$RTC/wakealarm
 T_ARM=$(date +%s)
-rtcwake -m no -s "$D"
-RB=$(cat /sys/class/rtc/rtc0/wakealarm)
+rtcwake -d /dev/$RTC -m no -s "$D"
+RB=$(cat /sys/class/rtc/$RTC/wakealarm)
 [ -n "$RB" ] || { echo "FATAL: wakealarm readback EMPTY after arm"; exit 1; }
 sleep 1
 MARK_AFTER=$(dmesg | grep -c "alarm armed at set time" || true)
 if [ "$DYNDBG" = 1 ] && [ "$MARK_AFTER" -le "$MARK_BEFORE" ]; then
     echo "FATAL: dyndbg on but no 'alarm armed at set time' print — arm-time HW write did NOT run; ABORT before suspend"
-    echo 0 > /sys/class/rtc/rtc0/wakealarm
+    echo 0 > /sys/class/rtc/$RTC/wakealarm
     exit 1
 fi
 if [ "$MARK_AFTER" -gt "$MARK_BEFORE" ]; then MK=seen; else MK=dyndbg-off; fi
@@ -110,7 +113,7 @@ if ! systemctl suspend; then
     fi
     dmesg | grep "alarm time already passed" | tail -2
     echo "=== $(date -Is) SUSPEND REFUSED — entry latency exceeded ${D}s (0001 net works). Retry with larger D."
-    echo 0 > /sys/class/rtc/rtc0/wakealarm
+    echo 0 > /sys/class/rtc/$RTC/wakealarm
     echo "=== DONE refused d=$D"
     exit 2
 fi

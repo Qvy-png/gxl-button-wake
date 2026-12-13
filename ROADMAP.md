@@ -57,9 +57,17 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
-## CURRENT BLOCKER (revised 2026-12-13 10:0x): boards unchanged (.136/.197 DARK —
-   .197 not re-probed, no power cycle; .104/.178 UP old-vrtc-ko-live suspend-refused)
-   — critical path unchanged: .136 return → V=1024 rung → press rounds. **PRESS-ROUND
+## CURRENT BLOCKER (revised 2026-12-13 10:2x): boards unchanged (.136/.197 DARK —
+   no power cycle; .178 UP refuse-safe) — **STATE CHANGE on .104: live vrtc-swap
+   attempt proved IMPOSSIBLE (boot-time refcnt-1 holder, unbind leaks the device
+   → rebind = rtc1) and left .104 with rtc1 naming + old ko re-probed ⇒ its
+   suspend-refuse is GONE (alarm_time reset to 0 by rebind) — treat .104 as
+   old-ko H1-class, scripted runs still gated by the register trust probe which
+   correctly reads STILL-OLD there.** Kit hardened: deploy-vrtc-patch.sh live-swap
+   path REMOVED (STAGED + cold boot is the ONLY activation, docs/
+   vrtc-live-swap-findings.md); ALL 6 exp scripts now resolve the RTC device by
+   name (rtc0-hardcoding eliminated, live-validated on .104/rtc1). Critical path
+   unchanged: .136 return → V=1024 rung → press rounds. **PRESS-ROUND
    ARBITER #2 KILLED + PATCH BLOB BUG FIXED (this tick, docs §15): 0xc1109940 is
    TIMER_MUX of the CBUS timer block (timer_abcde@9940 per meson8 dtsi; BL30's own
    writes prove the layout: TIMERB 1MS periodic reload 1000 @0x9948 = its 1 s
@@ -1623,6 +1631,31 @@ stage-1 rerun w/ uart-stamp.py.
    (arbiter = press + exit nibble ONLY now); .197 power cycle → stage-1 rerun
    w/ uart-stamp.py; user decision on BL30-patch scope — IF DARK, the FIXED
    seqemu blob (docs §14c + §15) is the ready candidate.
+
+## TICK 2026-12-13 10:0x→10:2x (.104/.178 UP, .136/.197 dark — no power cycle):
+   **LIVE VRTC KO-SWAP ATTEMPT: PROVEN IMPOSSIBLE + KIT HARDENED (docs/
+   vrtc-live-swap-findings.md).** Goal: make the fixed ko (96027d8d) live on
+   .104/.178 without a warm cycle. Findings: (1) this kernel's bound platform
+   drivers hold NO module ref (lima/vdec/wdt refcnt 0 while bound; zero
+   try_module_get in drivers/base) — the old "bound=refcnt 1" theory was wrong;
+   (2) rtc_meson_vrtc carries a boot-time refcnt 1 with NO findable holder
+   (no fd, no fuser, no module holders; rtc_class_open has no arm64 caller) —
+   permanent pin; (3) unbind does NOT release it: rmmod still fails AND the
+   rtc_device leaks (IDA 0 never freed → rebind registers as **rtc1**).
+   COLLATERAL: .104 now rtc1-named until reboot, and the rebind re-probed the
+   old ko ⇒ its alarm_time reset to 0 ⇒ .104 suspend-refuse is GONE (now
+   old-ko H1-class — trust gate still protects scripted runs). .178 untouched
+   by the swap (only redeployed the gxl-wake-test ko — it had silently vanished;
+   its HW alarm reg carries stale 0x12d, self-heals at first fixed-ko boot).
+   FIXES: deploy-vrtc-patch.sh live-swap path REMOVED → STAGED + cold-boot is
+   the ONLY activation, new verify_live register probe; ALL 6 exp/battery
+   scripts now resolve the RTC device BY NAME (meson-vrtc in
+   /sys/class/rtc/rtc*/name) — rtc0 hardcoding eliminated; live-validated on
+   .104: RTC=rtc1 resolved, probe ran, correctly printed STILL-OLD
+   (arm=0x12d/clear=0x12d). All scripts bash/sh -n clean.
+   NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first;
+   .197 power cycle → stage-1 rerun w/ uart-stamp.py; .104/.178 pick up fixed
+   ko at next cold boot (do NOT unbind/rmmod vrtc again).
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)

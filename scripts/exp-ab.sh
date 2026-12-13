@@ -63,7 +63,12 @@ systemctl daemon-reload
 lsmod | grep -q gxl_wake_test || insmod "$KO"
 # vrtc is a MODULE on the fleet kernel (CONFIG_RTC_DRV_MESON_VRTC=m): if it
 # isn't loaded, suspend has NO alarm write path at all -> guaranteed brick.
-[ -e /sys/class/rtc/rtc0/wakealarm ] || { echo "FATAL: no /sys/class/rtc/rtc0/wakealarm — meson-vrtc module not loaded"; exit 1; }
+# RTC device resolved BY NAME (2026-12-13): a driver rebind registers it as
+# rtc1+ (rtc core IDA never reuses 0 after a leaked release — proven on .104),
+# so hardcoding rtc0 is wrong on any board that had a bind/unbind cycle.
+RTC=$(for r in /sys/class/rtc/rtc*; do grep -q meson-vrtc "$r/name" 2>/dev/null && basename "$r"; done | head -1)
+[ -n "$RTC" ] || { echo "FATAL: no meson-vrtc rtc device — module not loaded"; exit 1; }
+echo "RTC device: $RTC"
 
 # TRUST GATE (2026-12-13 03:3x, register-level — replaces the dmesg-marker probe):
 # arm 300 s -> reg must go non-zero (0002 arm-time write; stock leaves 0),
@@ -72,10 +77,10 @@ lsmod | grep -q gxl_wake_test || insmod "$KO"
 # what makes the pre-write backstop survive (alarm_time==0 -> driver skips its
 # suspend-time write), so this gate is load-bearing for the whole net.
 [ -e /sys/kernel/gxl_wake/debug ] || { echo "FATAL: gxl-wake-test ko not live (no debug attr)"; exit 1; }
-rtcwake -m no -s 300
+rtcwake -d /dev/$RTC -m no -s 300
 sleep 1
 REG_ARM=$(( $(cat /sys/kernel/gxl_wake/debug) ))
-echo 0 > /sys/class/rtc/rtc0/wakealarm
+echo 0 > /sys/class/rtc/$RTC/wakealarm
 sleep 1
 REG_CLR=$(( $(cat /sys/kernel/gxl_wake/debug) ))
 if [ "$REG_ARM" -ne 0 ] && [ "$REG_CLR" -eq 0 ]; then
@@ -85,7 +90,7 @@ else
     echo "       arm==0 => STOCK live; clear!=0 => old-patched 985e62b9 live."
     echo "       Deploy the FIXED ko (96027d8d) + reboot first (initramfs-verified)."
     echo "       FORCE=1 overrides at the cost of a possible user power-cycle."
-    echo 0 > /sys/class/rtc/rtc0/wakealarm
+    echo 0 > /sys/class/rtc/$RTC/wakealarm
     [ "${FORCE:-0}" = 1 ] || exit 1
 fi
 
@@ -136,7 +141,7 @@ if ! systemctl suspend; then
     # does, a stale alarm_time is live (old ko) — the trust gate missed it.
     echo "=== $(date -Is) SUSPEND REFUSED by logind — unexpected with pre-write"
     echo "    backstop (stale alarm_time? old ko live?). Button test INVALID — re-run."
-    echo 0 > /sys/class/rtc/rtc0/wakealarm 2>/dev/null || true
+    echo 0 > /sys/class/rtc/$RTC/wakealarm 2>/dev/null || true
     echo "=== DONE (refused)"
     exit 2
 fi

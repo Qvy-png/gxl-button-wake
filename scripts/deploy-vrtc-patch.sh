@@ -47,17 +47,29 @@ cp_ko() {
     rm -rf "$T"
     [ "$M" = "$MD5" ] && echo "INITRAMFS-VERIFIED: patched ko inside uInitrd" || { echo "FAIL: uInitrd ko md5=$M"; exit 1; }
 }
-# Try live swap (works only if nothing holds rtc0 open).
-if rmmod rtc-meson-vrtc 2>/dev/null; then
-    if insmod /root/rtc-meson-vrtc-patched.ko && [ -e /dev/rtc0 ]; then
-        cp_ko   # persist across reboot too (disk + initramfs)
-        echo "LIVE-SWAP-OK + persisted (disk + initramfs)"
-        exit 0
+# NO live swap on this kernel family (proven 2026-12-13 on .104): rtc_meson_vrtc
+# carries a boot-time refcnt 1 with NO visible holder (bound platform drivers
+# hold no module ref in 7.2 — lima/vdec/wdt all show refcnt 0), and unbind does
+# NOT release it: the rtc_device leaks (IDA 0 never freed) so a rebind registers
+# as rtc1 and rmmod still fails. Unbind experiments actively DEGRADE the board
+# (rtc0 -> rtc1 rename breaks every kit script until reboot). Correct activation
+# path = STAGED below + cold boot (initramfs carries it; INITRAMFS-VERIFIED).
+verify_live() {
+    # register-level functional probe (safe while awake): arm 300 -> reg!=0,
+    # clear -> reg==0 discriminates fixed 96027d8d from old-patched/stock live.
+    RTC=$(for r in /sys/class/rtc/rtc*; do grep -q meson-vrtc "$r/name" 2>/dev/null && basename "$r"; done | head -1)
+    if [ -e /sys/kernel/gxl_wake/debug ] && [ -n "$RTC" ]; then
+        rtcwake -d /dev/$RTC -m no -s 300 >/dev/null 2>&1
+        A=$(cat /sys/kernel/gxl_wake/debug)
+        echo 0 > /sys/class/rtc/$RTC/wakealarm 2>/dev/null
+        B=$(cat /sys/kernel/gxl_wake/debug)
+        echo "REG-PROBE rtc=$RTC arm=$A clear=$B"
+        [ "$B" = "0x00000000" ] && echo "FIXED-LIVE" || echo "STILL-OLD (clear dead) — fixed ko takes effect next boot"
     fi
-    insmod "$K.orig" 2>/dev/null || true          # restore before falling back
-fi
+}
 cp_ko
-echo "STAGED: patched ko on disk + initramfs (live swap not possible) — takes effect next boot"
+echo "STAGED: patched ko on disk + initramfs — takes effect next (cold) boot"
+verify_live
 '
 echo "deploy done: $IP (ko md5 $MD5)"
 if [ "${REBOOT:-0}" = "1" ]; then ssh "root@$IP" 'sync; echo b > /proc/sysrq-trigger' && echo "reboot signalled"; fi

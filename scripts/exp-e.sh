@@ -39,13 +39,14 @@ echo "=== $(date -Is) START mode=$MODE d=$D FORCE=${FORCE:-0}"
 lsmod | grep -q gxl_wake_test || { echo "FATAL: gxl-wake-test.ko not loaded"; exit 1; }
 # vrtc is a MODULE on the fleet kernel (CONFIG_RTC_DRV_MESON_VRTC=m): if it
 # isn't loaded, suspend has NO alarm write path at all -> guaranteed brick.
-[ -e /sys/class/rtc/rtc0/wakealarm ] || { echo "FATAL: no /sys/class/rtc/rtc0/wakealarm — meson-vrtc module not loaded"; exit 1; }
+RTC=$(for r in /sys/class/rtc/rtc*; do grep -q meson-vrtc "$r/name" 2>/dev/null && basename "$r"; done | head -1)
+[ -n "$RTC" ] || { echo "FATAL: no meson-vrtc rtc device — module not loaded"; exit 1; }
 
 case "$MODE" in
 probe)
     echo "debug_reg = $(cat /sys/kernel/gxl_wake/debug)"
     echo "exit_reg  = $(cat /sys/kernel/gxl_wake/exit)"
-    echo "wakealarm = $(cat /sys/class/rtc/rtc0/wakealarm 2>/dev/null)"
+    echo "wakealarm = $(cat /sys/class/rtc/$RTC/wakealarm 2>/dev/null)"
     echo "pm_wakeup = $(cat /sys/power/pm_wakeup 2>/dev/null)"
     echo "=== DONE probe"
     exit 0
@@ -69,16 +70,16 @@ echo "debug_reg before: $(cat /sys/kernel/gxl_wake/debug)"
 echo "exit_reg before:  $(cat /sys/kernel/gxl_wake/exit)"
 
 # arm RTC alarm at +D seconds
-echo 0 > /sys/class/rtc/rtc0/wakealarm
-echo "+$D" > /sys/class/rtc/rtc0/wakealarm
-echo "wakealarm armed: $(cat /sys/class/rtc/rtc0/wakealarm)"
+echo 0 > /sys/class/rtc/$RTC/wakealarm
+echo "+$D" > /sys/class/rtc/$RTC/wakealarm
+echo "wakealarm armed: $(cat /sys/class/rtc/$RTC/wakealarm)"
 
 T0=$(date +%s)
 if ! systemctl suspend; then
     # patched-vrtc refusal path: elapsed alarm aborts suspend instead of
     # bricking. Clear the stale alarm or every later suspend stays refused.
     echo "=== $(date -Is) SUSPEND REFUSED (elapsed-alarm refusal? check dmesg)"
-    echo 0 > /sys/class/rtc/rtc0/wakealarm 2>/dev/null || true
+    echo 0 > /sys/class/rtc/$RTC/wakealarm 2>/dev/null || true
     echo "=== DONE refused d=$D"
     exit 2
 fi

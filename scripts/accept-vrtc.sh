@@ -1,7 +1,7 @@
 #!/bin/bash
 # accept-vrtc.sh <board-ip> — acceptance test for the patched rtc-meson-vrtc ko.
 #
-# TEST: arm a SHORT FUTURE alarm (rtcwake -m no -s 2), let it elapse naturally,
+# TEST: arm a SHORT FUTURE alarm (rtcwake -d /dev/$RTC -m no -s 2), let it elapse naturally,
 # then attempt suspend.
 #   PASS  = suspend is REFUSED (-EBUSY from the patched driver) and the board
 #           stays up => the silent-brick failure mode is now a loud refusal.
@@ -42,12 +42,13 @@ fi
 # stray armed-but-cleared-later alarm is harmless while the box stays awake
 # (vrtc has no IRQ).
 LIVE=$($SSH 'D=/sys/kernel/debug/dynamic_debug/control
+RTC=$(for r in /sys/class/rtc/rtc*; do grep -q meson-vrtc "$r/name" 2>/dev/null && basename "$r"; done | head -1)
 if ! echo "file rtc-meson-vrtc.c +p" > "$D" 2>/dev/null; then echo NODYNDBG; exit 0; fi
-echo 0 > /sys/class/rtc/rtc0/wakealarm
-rtcwake -m no -s 300
+echo 0 > /sys/class/rtc/$RTC/wakealarm
+rtcwake -d /dev/$RTC -m no -s 300
 sleep 1
 if dmesg | grep -q "alarm armed at set time"; then echo MATCH; else echo STOCK-LIVE; fi
-echo 0 > /sys/class/rtc/rtc0/wakealarm
+echo 0 > /sys/class/rtc/$RTC/wakealarm
 echo "file rtc-meson-vrtc.c -p" > "$D" 2>/dev/null
 true' | tail -1)   # tail -1: rtcwake prints banner lines to stdout — verdict is the LAST line only
 if [ "$LIVE" = "NODYNDBG" ]; then
@@ -70,8 +71,9 @@ echo "board up ${UP_SEC}s — if >1200s and no live-swap was done this session, 
 
 echo "== acceptance: armed alarm elapsed before suspend must be REFUSED =="
 $SSH 'set -x
-echo 0 > /sys/class/rtc/rtc0/wakealarm
-rtcwake -m no -s 2          # FUTURE alarm — survives to suspend elapsed
+RTC=$(for r in /sys/class/rtc/rtc*; do grep -q meson-vrtc "$r/name" 2>/dev/null && basename "$r"; done | head -1)
+echo 0 > /sys/class/rtc/$RTC/wakealarm
+rtcwake -d /dev/$RTC -m no -s 2          # FUTURE alarm — survives to suspend elapsed
 sleep 3                      # let it elapse while armed (no IRQ on vrtc to consume)
 journalctl -b --no-pager -u systemd-suspend.service | tail -3
 # VERDICT LOGIC (rewritten 2026-12-12 22:5x): `systemctl suspend` returns rc=0
@@ -83,7 +85,7 @@ BEFORE=$(dmesg | grep -c "alarm time already passed" || true)
 systemctl suspend
 sleep 6                      # logind returns early; freeze/refusal lands async
 AFTER=$(dmesg | grep -c "alarm time already passed" || true)
-echo 0 > /sys/class/rtc/rtc0/wakealarm   # clear the stale elapsed alarm!
+echo 0 > /sys/class/rtc/$RTC/wakealarm   # clear the stale elapsed alarm!
 if [ "${AFTER:-0}" -gt "${BEFORE:-0}" ]; then
     echo "RESULT: REFUSED by patched vrtc (-EBUSY x$((AFTER-BEFORE))) + stale alarm cleared — PATCH-ACCEPTED"
     exit 0

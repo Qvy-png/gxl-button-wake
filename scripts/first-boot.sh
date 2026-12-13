@@ -34,9 +34,10 @@ grep -hE "^[[:space:]]*HandlePowerKey=ignore" /etc/systemd/logind.conf \
      /etc/systemd/logind.conf.d/*.conf 2>/dev/null | grep -q . \
   && echo "POWERKEY=ignore" || echo "POWERKEY=DANGEROUS"
 # vrtc module + rtc0 (no rtc0 = every suspend is a guaranteed brick)
-[ -e /sys/class/rtc/rtc0/wakealarm ] && echo "RTC0=present" || echo "RTC0=MISSING"
+RTC=$(for r in /sys/class/rtc/rtc*; do grep -q meson-vrtc "$r/name" 2>/dev/null && basename "$r"; done | head -1)
+[ -n "$RTC" ] && echo "RTC0=present($RTC)" || echo "RTC0=MISSING"
 lsmod | grep -q "^rtc_meson_vrtc" && echo "VRTC=loaded" || echo "VRTC=not-loaded"
-echo "WAKEALARM=[$(cat /sys/class/rtc/rtc0/wakealarm 2>/dev/null)]"
+echo "WAKEALARM=[$(cat /sys/class/rtc/$RTC/wakealarm 2>/dev/null)]"
 # which vrtc variant is on disk (patched ko converts silent brick -> refusal)
 K=/usr/lib/modules/$(uname -r)/kernel/drivers/rtc/rtc-meson-vrtc.ko
 [ -f "$K" ] && echo "VRTC_DISK_MD5=$(md5sum "$K" | cut -d" " -f1)" || echo "VRTC_DISK_MD5=none"
@@ -50,12 +51,12 @@ K=/usr/lib/modules/$(uname -r)/kernel/drivers/rtc/rtc-meson-vrtc.ko
 # harmless while awake — vrtc has no IRQ).
 D=/sys/kernel/debug/dynamic_debug/control
 if echo "file rtc-meson-vrtc.c +p" > "$D" 2>/dev/null; then
-    echo 0 > /sys/class/rtc/rtc0/wakealarm 2>/dev/null
-    rtcwake -m no -s 300 2>/dev/null
+    echo 0 > /sys/class/rtc/$RTC/wakealarm 2>/dev/null
+    rtcwake -d /dev/$RTC -m no -s 300 2>/dev/null
     sleep 1
     if dmesg | grep -q "alarm armed at set time"; then echo "VRTC_LIVE=patched"
     else echo "VRTC_LIVE=stock"; fi
-    echo 0 > /sys/class/rtc/rtc0/wakealarm 2>/dev/null
+    echo 0 > /sys/class/rtc/$RTC/wakealarm 2>/dev/null
     echo "file rtc-meson-vrtc.c -p" > "$D" 2>/dev/null
 else
     echo "VRTC_LIVE=unprobed"
