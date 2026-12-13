@@ -57,6 +57,27 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 13:4x): boards unchanged (.136/.197 DARK —
+   no power cycle; .104/.178 UP refuse-safe) — critical path unchanged: .136
+   return → V=1024 rung → press rounds. **§21 DELIVERED — VENDOR GXL M3 SUSPEND
+   FIRMWARE SOURCE FOUND (Stane1983/uboot-amlogic gxl scp_task + per-board
+   pwr_ctrl.c), cross-validated against the fleet blob (wake-slot base
+   0x1000d380 bit-exact): the §20 "last unknown" (gpio_intc→AO-NVIC wiring) is
+   CLOSED WITHOUT the press round — source confirms NVIC IRQ8..11 = CBUS
+   gpio_intc ch0..3 and the fleet blob's IRQ9 handler = gpio ch1 = OUR BUTTON
+   CHANNEL (mainline allocated ch1). §7 slot labels were a slot-index==enum
+   coincidence: REMOTE wake = AO IR-decoder NVIC42 (needs a decoded NEC frame —
+   raw button short UNUSABLE via IR block), real power key = AO_GPIO0 NVIC46 on
+   GPIOAO_2 (so arm6 actually tests the CEC line NVIC45 — demoted to negative
+   control). +10 PIN_SEL mystery SOLVED (vendor EE enum +10 = GXBB PIN_SEL input
+   table exactly; AO-bank pins never traverse PIN_SEL — they use the
+   AP-invisible 0xc8100084 path). IRQ_IN2 (0x2618/9/a) is TXLX-only in vendor
+   code — GX wake-chain dead end formally closed, no 0xc1109860-68 poke needed.
+   Press-round meaning sharpened: arm0 DARK still predicted (PIN_SEL entry-clear
+   §17); the round now arbitrates the live 0x73a→0x0 peek + (patched boot)
+   slot-2-consumer vs seqemu stamp — seqemu stays the robust patch form (no
+   consumer dependency; fleet blob slot-2 literal absent, consumer unresolved).
+   No board state changed. Was:
 ## CURRENT BLOCKER (revised 2026-12-13 13:1x): boards unchanged (.136/.197 DARK —
    no power cycle, UART re-probed silent; .104/.178 UP refuse-safe) —
    critical path unchanged: .136 return → V=1024 rung → press rounds.
@@ -1998,6 +2019,35 @@ NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-firs
 (now with a fully de-vetoed seqemu fallback + sharper PRE/POST reading); .197
 power cycle → stage-1 rerun w/ uart-stamp.py; BL30-patch scope user decision.
 
+## TICK 2026-12-13 13:2x→13:4x (.104/.178 UP refuse-safe, .136/.197 dark — ping
+   sweep, no power cycle): board-independent — **§21: VENDOR GXL M3 SUSPEND
+   FIRMWARE SOURCE FOUND — the §20 "last unknown" (gpio_intc→AO-NVIC wiring)
+   CLOSED WITHOUT the press round (docs/bl30-re-findings.md §21).**
+   - github.com/Stane1983/uboot-amlogic carries the GXL scp_task source
+     (suspend.c/suspend.h/scp_remote.c + per-board pwr_ctrl.c) — same codebase
+     lineage as the fleet BL30 blob; wake-slot array base computes to
+     0x1000d380 = BIT-EXACT with our binary RE (cross-validation).
+   - suspend.h: IRQ_GPIO0..3_NUM = NVIC 8..11 ⇒ CBUS gpio_intc ch0..3 wiring
+     SOURCE-CONFIRMED; our button's channel (mainline allocated ch1 = IRQ9) has
+     a real handler in the fleet blob. detect_key() = WFI loop over slots.
+   - §7 slot labels were a slot-index==WAKEUP-enum coincidence: REMOTE wake =
+     AO IR-decoder NVIC42 (NEC-frame decode required — raw button short is
+     UNUSABLE via the IR block); real power key = AO_GPIO0 NVIC46/GPIOAO_2
+     (armed via AP-invisible 0xc8100084); NVIC45 = CEC ⇒ press-battery arm6
+     demoted to negative control (it tests CEC, not a power pad).
+   - +10 PIN_SEL mystery SOLVED: vendor EE-bank enum + 10 = GXBB PIN_SEL input
+     table exactly; AO pins never traverse PIN_SEL. Our ko writes GXL input-space
+     values directly (correct). IRQ_IN2 tap = TXLX-only in vendor code ⇒ GX
+     dead end closed (no 0xc1109860-68 poke needed).
+   - Unresolved (moot for seqemu): does the fleet blob's detect loop CONSUME
+     slot 2 (gpio ch1)? p212 source doesn't check it; fleet per-slot literals
+     absent. FULL-patch variant depends on that consumer; SEQEMU bypasses it —
+     seqemu confirmed the robust patch form.
+   - No board state changed; kit untouched. Committed + pushed.
+NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first
+(arm6 now understood as CEC control); .197 stage-1 rerun w/ uart-stamp.py;
+BL30-patch scope user decision (seqemu = recommended form).
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, R, 0, 0)` pre-suspend + suspend → press → wake?
@@ -2005,6 +2055,10 @@ power cycle → stage-1 rerun w/ uart-stamp.py; BL30-patch scope user decision.
    `ir_arm` PIN_SEL mux first — exp-ab.sh arm2 does both) FIRST, then R=6 (POWER_KEY→
    dedicated pad, no GPIO routing). PASS path pre-staged: v3 DTB with ao-wake node
    already built (artifacts/dtb/, see 20:0x tick) — deploy v3 + gxl-ao-wake.ko.
+   CORRECTED 2026-12-13 §21 (vendor source): the SMC arms are INERT (§6) and the
+   method labels were slot-coincidence — REMOTE=IR-decode NVIC42, NVIC45=CEC,
+   power key=NVIC46/GPIOAO_2. The press battery's real content is the PIN_SEL
+   mux state per round (arm0 = v2 as-is on ch1); arm6 = CEC negative control.
 3. ~~EXP-C~~ DEAD 2026-12-13 05:1x: BL30 never references the inferred AO mirror
    0xc8109880 anywhere in the image; GPIO wake rides the CBUS gpio_intc block
    (0xc1109880) that mainline already drives. No blind AO peek needed.
