@@ -922,6 +922,21 @@ NEXT-BOOT CHECKLIST for aml-2:
    NEXT: 02:55 ping .136 (M4 self-wake = free rate confirmation); .197 power cycle
    (4th); press rounds user-present on .104/.136.
 
+## TICK 2026-12-13 02:2x (.104/.178 UP, .136/.197 dark; .197 UART re-probed SILENT,
+   no power cycle): M4 SELF-WAKE WATCH ARMED + BENCH CENSUS CLEAN.
+   - NEW tracked `scripts/m4-watch.sh <ip> [deadline]` — polls .136 every 15 s until
+     ~03:3x; on first ping dumps boot-0 kernel journal PM entry/exit stamps (freeze
+     span ⇒ rate = 32768/span — the definitive M4 proof), the 0002 markers, the V=8
+     independent re-read (02:1x queued item), and live wakealarm. Running in bg.
+   - Census .104/.178: both button-DTB live, AllowSuspend=yes, HandlePowerKey=ignore,
+     vrtc loaded, wakealarm empty, disk ko = 96027d8d (fixed, staged — live still the
+     00:48-boot 985e62b9 ⇒ their suspends REFUSE = safe, unchanged from 02:1x).
+   - V=1024 rung invocation pre-verified against exp-g.sh arg form:
+     `FORCE=1 scripts/exp-g.sh 192.168.1.136 --prewrite 1024` (positional MODE/V).
+   NEXT: watcher verdict → if ALIVE within window: M4 CONFIRMED (record rate), run
+   V=1024 rung on .136 (safe under every live theory), then idle for press rounds;
+   if TIMEOUT: M4 falsified → field-width theory leads, .136 power cycle owed.
+
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
 2. EXP-B: test ko: `arm_smccc_smc(0x82000042, 6, 0, 0)` pre-suspend + suspend → press → wake?
