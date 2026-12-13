@@ -230,19 +230,49 @@ static ssize_t peek_store(struct kobject *k, struct kobj_attribute *a,
 	iounmap(m);
 	return len;
 }
+/*
+ * poke — generic 32-bit register write + readback, added 2026-12-13 05:4x.
+ * Symmetric counterpart of `peek`; needed because the ir_arm EDGE_POL
+ * write silently did not land on .104 and we must discriminate
+ * "block rejects writes" from "these bits are special".
+ * Usage: echo "<phys> <value>" > poke   (pr_info prints readback)
+ */
+static ssize_t poke_store(struct kobject *k, struct kobj_attribute *a,
+			  const char *buf, size_t len)
+{
+	unsigned long phys, val;
+	void __iomem *m;
+
+	if (sscanf(buf, "%lx %lx", &phys, &val) != 2)
+		return -EINVAL;
+	phys &= ~3UL;	/* align down, like peek */
+	m = ioremap(phys, 4);
+	if (!m)
+		return -ENOMEM;
+	writel(val, m);
+	pr_info("poke 0x%08lx <= 0x%08lx readback 0x%08x\n",
+		phys, val, readl(m));
+	iounmap(m);
+	return len;
+}
+static struct kobj_attribute poke_attr = __ATTR_WO(poke);
+
 static struct kobj_attribute peek_attr = __ATTR_WO(peek);
 
 /*
  * ir_arm — EXP-B' (SMC reason=2 REMOTE) pre-arm, added 2026-12-13 05:0x.
- * BL30 RE (docs/bl30-re-findings.md §7): REMOTE(2) <-> AO NVIC IRQ9 <->
- * CBUS gpio_intc channel 1 (arm fn 0x4fb4: ch = irq-8, writes EDGE_POL
- * bit ch | bit ch+8 at 0xc1109880). BL30 NEVER programs PIN_SEL — the
- * vendor kernel does that at boot. Mainline irq-meson-gpio gave our
- * button channel 0 (find_first_zero_bit), so channel 1 still muxes its
- * default input. This attr routes ch1 <- input 7 (GPIOAO_7) and sets
- * edge+falling (idempotent with BL30's own write, and includes the
- * BIT(31) unlock mainline requires). Usage: echo 1 > ir_arm, then
- * `echo 2 > arm` (SMC), then suspend. Verdict nibble 2 = REMOTE wake.
+ * BL30 RE (docs/bl30-re-findings.md §7/§8): REMOTE(2) <-> AO NVIC IRQ9 <->
+ * CBUS gpio_intc channel 1 (arm fn 0x4fb4: ch = irq-8, mode2 writes
+ * EDGE_POL bit ch | bit ch+8 at 0xc1109880 = edge mode + BOTH-EDGE bit
+ * per vendor map — wake on any edge; and ORs (pin+10) into PIN_SEL +
+ * 7<<(4*ch) into +0xc filter). CORRECTION 2026-12-13 05:4x: BL30 DOES
+ * write PIN_SEL (computed `subs r2,#8` evaded the earlier literal xref).
+ * LIVE FACT (.104): mainline irq-meson-gpio allocated the button to
+ * CHANNEL 1 (PIN_SEL0=0x73a ch1=7, EDGE_POL=0x20002 = BIT(1)|BIT(17)
+ * edge+falling) — same channel BL30 arms for REMOTE, so ir_arm is
+ * idempotent for the mux but its EDGE_POL both-edge write did NOT land
+ * (see poke tests). Usage: echo 1 > ir_arm, then `echo 2 > arm` (SMC),
+ * then suspend. Verdict nibble 2 = REMOTE wake.
  */
 #define CBUS_INTC_BASE		0xc1109880UL
 #define CBUS_EDGE_POL		0x00
@@ -338,6 +368,7 @@ static struct attribute *wake_test_attrs[] = {
 	&ao_poke_attr.attr,
 	&ao_arm_attr.attr,
 	&peek_attr.attr,
+	&poke_attr.attr,
 	&ir_arm_attr.attr,
 	NULL,
 };

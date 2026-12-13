@@ -84,9 +84,11 @@ fi
 
 echo "exit_reg before: $(cat /sys/kernel/gxl_wake/exit)"
 if [ "$ARM" = 2 ]; then
-    # EXP-B' REMOTE route: BL30 arms gpio_intc CHANNEL 1 for IRQ9 but never
-    # touches PIN_SEL (vendor kernel muxes it at boot; mainline gave our
-    # button channel 0). ir_arm muxes ch1<-input7 + edge/falling first.
+    # EXP-B' REMOTE route: BL30 arms gpio_intc CHANNEL 1 for IRQ9. BL30 RE
+    # §8 (2026-12-13): its arm fn ALSO ORs (pin+10) into PIN_SEL and
+    # 7<<(4*ch) into the +0xc filter at suspend entry — a potential clobber
+    # of our mux, settled empirically by the PRE/POST peeks below.
+    # (.104 live fact: mainline already put the button on ch1 edge+falling.)
     echo 1 > /sys/kernel/gxl_wake/ir_arm
     echo "ir_arm done (dmesg | grep ir_arm for reg delta)"
 fi
@@ -96,6 +98,14 @@ fi
 # in ~1.0 s) => fires AT OR BEFORE WAIT s; early wake = invalid test, board-safe.
 echo $((8 * WAIT)) > /sys/kernel/gxl_wake/debug
 echo "backstop prewrite V=$((8 * WAIT)) (~<=${WAIT}s at >=8Hz)"
+
+# BL30 WRITE CAPTURE (2026-12-13 05:4x): diff gpio_intc EDGE_POL/PIN_SEL0/
+# PIN_SEL1/+0xc across the freeze to see exactly what BL30's arm function
+# wrote at suspend entry (PIN_SEL clobber question + filter value).
+if [ -e /sys/kernel/gxl_wake/peek ]; then
+    echo "0xc1109880 4" > /sys/kernel/gxl_wake/peek
+    echo "PRE-SUSPEND gpio_intc[EDGE_POL PIN_SEL0 PIN_SEL1 +0xc]: $(dmesg | grep -A1 'peek 0xc1109880' | tail -1)"
+fi
 
 echo "suspending $(date -Is)"
 if ! systemctl suspend; then
@@ -114,6 +124,11 @@ fi
 # faster than 8 Hz and the press window was too short (retry with bigger WAIT).
 echo "=== $(date -Is) RESUMED boot_id=$(cat /proc/sys/kernel/random/boot_id)"
 echo "exit after: $(cat /sys/kernel/gxl_wake/exit)"
+if [ -e /sys/kernel/gxl_wake/peek ]; then
+    echo "0xc1109880 4" > /sys/kernel/gxl_wake/peek
+    echo "POST-RESUME gpio_intc[EDGE_POL PIN_SEL0 PIN_SEL1 +0xc]: $(dmesg | grep -A1 'peek 0xc1109880' | tail -1)"
+    echo "   (diff vs PRE-SUSPEND line = what BL30 wrote at suspend entry)"
+fi
 echo "dmesg tail:"
 dmesg | grep -iE "gxl_wake|bl30|resume|suspend" | tail -20
 echo "=== DONE"

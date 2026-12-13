@@ -30,7 +30,7 @@ IP=${1:?usage: press-battery.sh <ip> [wait_s] ["arm2 arm6 arm0"]}
 WAIT=${2:-60}
 MODES=${3:-"arm2 arm6 arm0"}
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-KO_MD5=ffc8fc9d5b83e161b2fcb91e8bbc3600   # ir_arm build (ROADMAP 05:1x ledger)
+KO_MD5=2aaadbb9ac945ada8a316d1ac3d6824a   # ir_arm build (ROADMAP 05:1x ledger)
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=6 root@$IP"
 
 say() { echo "[$(date +%H:%M:%S)] $*"; }

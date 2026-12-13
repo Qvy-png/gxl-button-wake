@@ -57,6 +57,12 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 06:0x): boards unchanged (.136/.197 DARK,
+   .104/.178 UP old-vrtc-ko-live suspend-refused) — critical path unchanged:
+   .136 return → V=1024 rung → press rounds. PRESS ROUND NOW INSTRUMENTED for
+   the BL30 PIN_SEL-clobber question (§8): exp-ab.sh peeks gpio_intc regs
+   PRE-SUSPEND/POST-RESUME; the diff settles what BL30's arm fn actually
+   writes. ko md5 2aaadbb9 (generic `poke` attr) live on both UP benches.
 ## CURRENT BLOCKER (revised 2026-12-13 05:2x): boards unchanged (.136/.197 DARK,
    .104/.178 UP old-vrtc-ko-live suspend-refused) — critical path unchanged:
    .136 return → V=1024 rung → press rounds. PRESS SESSION NOW TURNKEY:
@@ -1140,6 +1146,41 @@ NEXT-BOOT CHECKLIST for aml-2:
      pointing at press-battery.sh.
    NEXT: unchanged — .136 power cycle → V=1024 rung → `press-battery.sh .136 60`
    with user at bench; .197 power cycle → stage-1 rerun w/ uart-stamp.py.
+
+## TICK 2026-12-13 05:4x→06:0x (.104/.178 UP old-vrtc-ko suspend-refused, .136/.197
+   dark — ping sweep at tick start, no power cycle): board-independent —
+   **BL30 ARM FN FULLY DECODED: §7 "BL30 never writes PIN_SEL" FALSIFIED +
+   LIVE gpio_intc REG FACTS + PRESS ROUND INSTRUMENTED.**
+   - `bl30-dis.py func 0x10004fb4` full decode (docs/bl30-re-findings.md §8):
+     arm(irq,pin,mode) writes EDGE_POL per mode map (mode2 = BIT(ch)|BIT(ch+8)
+     = edge+BOTH-EDGE per vendor aml 4.9 register map — ko comment mislabeled
+     it "falling"), AND ORs (pin+10)<<8ch into PIN_SEL0 (0xc1109884, reached via
+     computed `subs r2,#8` — invisible to the earlier literal xref) AND ORs
+     7<<4ch into +0xc (unused-by-any-driver; likely HW debounce filter).
+     The +10 offset vs mainline-proven 7=GPIOAO_7 encoding = potential
+     suspend-time CLOBBER of the ch1 mux — statically unresolvable (bl31
+     encrypted) → settled empirically: exp-ab.sh now peeks 0xc1109880 x4
+     PRE-SUSPEND + POST-RESUME, diff = BL30's actual writes.
+   - LIVE REG READOUT (.104, new ko `peek`): mainline button sits on CHANNEL 1
+     (PIN_SEL0=0x73a ch1←7, EDGE_POL=0x20002 = edge+falling meson8 encoding
+     BIT(1)|BIT(17)) — SAME channel BL30 arms for REMOTE(2)→IRQ9. Lucky
+     convergence: on .104 the H-IR path needs NO ir_arm at all; allocation is
+     probe-order dependent so ir_arm stays as the cross-board equalizer.
+     ch0 PIN_SEL=58 is a boot leftover (no holder — only irq32 on gpio_intc).
+   - RUNTIME WRITABILITY PROBED (safe: unused ch2 + restore): PIN_SEL + EDGE_POL
+     writable from ko ioremap; EDGE_POL bit9 (both-edge) + bit31 writes MASKED
+     by HW (bit9 ignored while polarity-low bit17 set; bit31 = a1-era unlock,
+     no-op on GX) ⇒ ir_arm's both-edge never lands, effective arm stays
+     edge+FALLING = press-only wake — same mask applies to BL30's mode-2 write,
+     so both paths converge on falling-edge wake. All regs restored, button
+     irq intact.
+   - KIT: ko gained generic `poke <phys> <val>` attr → md5 **2aaadbb9**
+     (supersedes ffc8fc9d; first-boot.sh + press-battery.sh ledgers +
+     artifacts/ updated; deployed LIVE on .104 AND .178). exp-ab.sh sh/bash -n
+     clean. ir_arm source comment corrected to §8 facts.
+   NEXT: unchanged — .136 power cycle → V=1024 rung → `press-battery.sh .136 60`
+   with user at bench (now with BL30 write-capture); .197 power cycle → stage-1
+   rerun w/ uart-stamp.py.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)

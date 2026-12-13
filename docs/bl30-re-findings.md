@@ -202,3 +202,50 @@ channel-arm 0x4fb4 | AO-wake-arm 0x4f10 | entry-dispatch 0x5078 |
 suspend 0x5288 | register 0x508c. Sweep tool: scripts/bl30-dis.py
 (strings|xref|func|nvic|imm|sweep; NOTE robust-sweep required — capstone's
 generator stops at the first bad encoding, fixed this tick).
+
+## §8 — Arm function FULLY decoded: BL30 DOES write PIN_SEL (§7 correction), 2026-12-13 05:4x
+
+The §7 claim "BL30 never writes PIN_SEL" was a literal-xref artifact: the arm fn
+0x4fb4 derives the PIN_SEL pointer by `subs r2, #8` from the EDGE_POL literal
+(0xc110988c → 0xc1109884), invisible to the literal sweep. Full decode of
+`arm(r0=AO-IRQ, r1=pin, r2=mode)` (entry-dispatch 0x5078 passes
+{+4 pin, +8 flag, +0x14 AO-IRQ, +0x18 mode}; flag≠0 routes to 0x4f10 = the
+AO-side 0xc8100084 path used by IRQ 46/47, not gpio_intc):
+
+- ch = irq-8, valid 0..3 (IRQ8..11 = CBUS gpio_intc channels 0..3 — §7 stands).
+- EDGE_POL (0xc1109880) per mode: 0 = bic BIT(ch); 1 = bic BIT(ch) & bic BIT(ch+8);
+  2 = orr BIT(ch) & orr BIT(ch+8); 3 = orr BIT(ch) & bic BIT(ch+8).
+  Per the VENDOR register map (aml 4.9 irq-meson-gpio.c): BIT(ch)=edge mode,
+  BIT(8+ch)=BOTH-EDGE enable, BIT(16+ch)=polarity-low. So mode 2 = "edge, both
+  edges" — wake on any transition. (The ko ir_arm comment called BIT(ch+8)
+  "falling" — mislabel, harmless: both-edge ⊇ falling.)
+- PIN_SEL0 (0xc1109884): ORs (pin+10) << 8*ch. The +10 offset is unexplained:
+  mainline semantics prove PIN_SEL value 7 = GPIOAO_7 (Phase-0 event chain,
+  live reg readback), so a descriptor carrying pin=7 would OR 0x11 into the
+  field → 0x7|0x11 = 0x17 = 23 = WRONG input. Either BL31's descriptor stores
+  pin-10 (or 0 for REMOTE), or the OR lands as a clobber. UNRESOLVED by static
+  RE (bl31 encrypted) → exp-ab.sh now peeks 0xc1109880 x4 PRE-SUSPEND and
+  POST-RESUME: the diff is exactly what BL30 wrote; a PIN_SEL0 ch1-field change
+  away from 0x07 = clobber confirmed (fix = keep ir_arm re-write at
+  PM_SUSPEND_PREPARE... note BL30 runs AFTER that, at suspend entry — if
+  clobbered, the only AP-side counter is impossible; verdict first).
+- +0xc (0xc110988c, unused by mainline AND vendor driver): ORs 7 << 4*ch —
+  likely the HW debounce filter ([3n]*125ns per S905X guide note). Currently 0.
+
+LIVE HARDWARE FACTS (.104, 2026-12-13 05:4x, ko 2aaadbb9 peek/poke):
+- Mainline button allocation: CHANNEL 1 (not ch0 as earlier assumed):
+  PIN_SEL0=0x0000073a (ch1←7; ch0=58 = boot leftover, no holder — only
+  irq32/meson-gpio-irqchip in /proc/interrupts), EDGE_POL=0x00020002
+  (BIT(1)|BIT(17) = edge+falling, meson8 pol_low_offset=16 ✓).
+  ⇒ BL30's REMOTE channel (ch1) is ALREADY the button's channel on .104 —
+  ir_arm is a no-op there; may differ on other benches (allocation is
+  probe-order dependent), ir_arm covers that case.
+- Runtime writability: PIN_SEL + EDGE_POL writable via ko ioremap (bit2 test
+  landed + restored). EDGE_POL bit9 (both-edge ch1) and bit31 writes are
+  MASKED by HW (readback unchanged) — bit9 likely ignored while polarity-low
+  bit17 is set; bit31 is an a1-era unlock, no-op on GX. ⇒ ir_arm's
+  both-edge/unlock bits never land; effective state stays edge+falling =
+  press-only wake. Fine for the button; BL30's own mode-2 write hits the
+  same mask, so its effective arm = edge+falling too (bit17 persists).
+- ko md5 2aaadbb9ac945ada8a316d1ac3d6824a (adds generic `poke <phys> <val>`
+  attr; supersedes ffc8fc9d; ledger + artifacts/ updated; live on .104+.178).
