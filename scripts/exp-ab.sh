@@ -14,6 +14,13 @@
 # After the box wakes (jumper GPIOAO_7->GND by user, or RTC backstop),
 # `cat /sys/kernel/gxl_wake/exit` + dmesg give the EXP-D forensics.
 #
+# SMC-ARM STATUS 2026-12-13 07:0x: BL31 RE §6 CLOSED the wake-arm hunt NEGATIVE
+# — the 0x82000042 handler is a STATUS_REG3 bit-8 sticky flag, NOT a reason arm,
+# and NO AP-callable SMC arms any wake source. arm2/arm6 SMC writes are INERT
+# for wake (arm2's ir_arm PIN_SEL mux is still a real CBUS write and stays
+# meaningful; the SMC component does nothing). Press rounds are therefore pure
+# EXP-A semantics — run arm0 FIRST.
+#
 # SAFETY: no board-side recovery net exists (wdt dies in suspend, proven
 # 2026-12-12). BACKSTOP MODEL REVISED 2026-12-13 03:3x: the old `wakealarm +N`
 # form is DEAD as a press-window net — the VRTC countdown reg ticks at ~8 Hz

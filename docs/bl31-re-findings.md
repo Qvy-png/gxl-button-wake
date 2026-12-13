@@ -120,3 +120,90 @@ produce valid EXP-A data (does an unaided GPIOAO_7 edge wake?), but the
 3. Cross-check vs LibreELEC p212 bl31.img (gxlimg -d gave 0 bytes — inspect
    its container: may be raw or a different amlcblk variant).
 4. Only then revise EXP-B/press-battery arm semantics.
+
+## 6. TICK 2026-12-13 06:4x — SUSPEND PATH + OPS TABLE DECODED (SMC-arm premise fully dead)
+
+Upstream anchor: Amlogic GX support WAS upstreamed (ATF v2.1 plat/meson/gxbb,
+v2.2 plat/amlogic/gxl) but the upstream port is MINIMAL (no suspend at all) —
+the vendor fork (v1.0 base) carries the suspend machinery. v1.0 struct
+`plat_pm_ops` fetched from include/bl31/services/psci.h (v1.0 tag) and used to
+map the binary.
+
+### 6.1 plat_pm_ops table + suspend path (BL31)
+- `plat_setup_psci_ops` @0x10100ab8 stores **0x10113b30** = the ops table:
+  standby=NULL, on=0x10100830, off=0x10100a10, **suspend=0x10100a80**,
+  on_finish=0x10100990, suspend_finish=0x10100934, system_off=0x1010098c,
+  system_reset=0x1010074c.
+- `gxbb_do_plat_actions` = 0x10100878 (asserts plat_pm.c:82/92/93 — validates
+  suspend_level==1 vs psci_get_suspend_afflvl/max_phys_off_afflvl; returns
+  -35 PSCI_E_NOT_SUPPORTED otherwise).
+- **affinst_suspend (0x10100a80) writes NO wake descriptor** — it only clears a
+  per-CPU flag at 0xd9013f08+16·core (SCPI shared region) and returns. The
+  power-down itself: on_finish path sets bit 0x100 @0xda10025c, then
+  scpi_set_css_power_state(mpidr, OFF...) via mailbox 0xc4302000.
+- Boot-time BL30 handshake: spin on (0xda10023c>>20)&3==3 @0x101003fc
+  (SCP_STAT ready bits — matches upstream AML_AO_RTI_SCP_IS_READY pattern).
+
+### 6.2 sip ops table FOUND — §1/§2 mystery resolved
+`sip_svc_setup` @0x10101d3c calls `sip_svc_plat_init` @0x10100bd8 which does
+`str 0x10113d08, [x0]` — **the ops struct is the static table @0x10113d08**
+(the §2 claim "no writer in the image" was wrong: the writer exists, the
+earlier pointer-run scan just started at +0x48 and missed the table head).
+Full SMC->handler map extracted with NEW tool `scripts/bl31-smcmap.py`:
+- 0x10/0x12/0x13..0x1c -> 0x1010a4xx family (secure storage)
+- 0x21/0x23/0x24/0x26 -> 0x101091a4.. shared-block accessors (GET_SHARE_MEM)
+- 0x30/0x31/0x33/0x34/0x35 -> 0x10101fb8-0x10102124: **bounded FIFO/queue
+  copy API** (get-count @obj+0x14, offset+size<=capacity checks) = secure
+  storage message queue, NOT wake registration.
+- 0x40/0x41 -> 0x10100bd4 (stub b 0x10100fe4)
+- **0x42 -> ops+0x98 = 0x10100b20** (verified at the dispatch leaf 0x10101748)
+- 0x43 -> 0x10100b4c (STATUS_REG3 nibble-field getter, switch on arg-1 <4)
+- 0x67 -> 0x101090cc = the client-registry serialize ("query") that §2 had
+  misattributed to 0x42.
+
+### 6.3 TRUE SMC 0x82000042 semantics
+```c
+handler(x0=arg): u32 v = readl(0xda10001c);          // AO_RTI_STATUS_REG3
+                v &= ~0xf00;                          // clear bits 8-11
+                if (arg == 1) v |= 0x100;             // set bit 8
+                writel(v, 0xda10001c);
+```
+It is a **sticky AO flag set/clear**, not a reason-value arm (the ==1 test
+proves the pm.h reason enum story was never real). STATUS_REG3 is always-on
+domain (survives suspend; system_off/reset clear bits 4-11 — same field).
+BL30 consumes only the LOW NIBBLE of STATUS_REG3 (2 code sites):
+- 0x10003728: if (SR3 & 0xf) -> writes 0x4200 @0xc8100010 + AO init block
+- 0x10001c4c (called from resume path 0x1000577e): SCP_STAT[15:12] = SR3&0xf;
+  SR3 = (SR3 & ~0xf) | 0xd
+Bit 8 has NO BL30 consumer (no computed-base reads either — literal scan
+negative). Consumer = AP-side bootreason readers at best.
+
+### 6.4 BL2 unsign + negative
+`gxlimg -t bl2 -u bl2.sign bl2.bin` -> plaintext ARC image ("gxl g767b31d",
+built 2021-03-19, "Board ID =", "bl30 busy error"). Literal scan: BL2 writes
+NO wake descriptor (no 0x1000d600/d400/94a0 literals; single 0x1000d280 hit).
+
+### 6.5 BL30 suspend-entry handler (0x10005288) — descriptor lifecycle
+memset(0x1000d600, 0, 0xb4) at EVERY suspend entry -> 0x100094a0=1 ->
+0x1000d380=-1, +0x80=6, +0x84=suspend-arg -> wait-flag 0x1000d600=-1 ->
+SPIN until [r8]==0 (AP handshake) -> atomic-get-clear (0x10004a4c) ->
+registration fn 0x1000508c arms per descriptor. So the descriptor is REBUILT
+at suspend entry; entries are filled between the memset and registration —
+prime suspect = the SCPI mailbox arg blocks (0xd9013a00/0xd9013800) that
+BL31's scpi_set_css_power_state writes. NEXT: trace what fills the entry
+area (0x1000d600+0x14 stride 0x1c) in the window.
+
+### 6.6 PROJECT CONSEQUENCES (hard)
+1. **No AP wake-arm interface exists in BL31.** SMC 0x42 arm = dead (vendor
+   call site dead + handler is a flag, not an arm). The gxl-ao-wake driver's
+   SMC-at-PM_SUSPEND_PREPARE design is INVALID for wake arming (the
+   exit_reg-read + key-synthesis half survives and is still useful).
+2. **Press rounds are pure EXP-A semantics**: does BL30's own suspend-time
+   descriptor (static config + mailbox data) already arm the GPIOAO_7 path?
+   arm2/arm6 in exp-ab.sh are no-ops w.r.t. wake (ir_arm PIN_SEL mux is a real
+   CBUS register write and stays meaningful; the SMC part is inert — and now
+   known to leave bit 8 of STATUS_REG3 set when arg==1: harmless, cleared at
+   next system_off/reset).
+3. If EXP-A fails, the remaining levers are BL30-side only: the descriptor
+   entry source (mailbox blocks) or the +10 PIN_SEL trichotomy — press-round
+   peek diff (already instrumented) is still the arbiter.

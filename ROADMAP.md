@@ -57,6 +57,20 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 07:0x): boards unchanged (.136/.197 DARK,
+   .104/.178 UP old-vrtc-ko-live suspend-refused) — critical path unchanged:
+   .136 return → V=1024 rung → press rounds. **BL31 SUSPEND PATH + OPS TABLE
+   FULLY DECODED (docs §6): NO AP wake-arm interface exists.** sip ops table
+   = static 0x10113d08 (writer sip_svc_plat_init@0x10100bd8 — §2 "no writer"
+   was wrong); SMC 0x42 = STATUS_REG3(AO 0xc810001c) bit-8 sticky flag set/clear
+   (==1 test kills the reason-enum story; registry-query was SMC 0x67);
+   0x30-0x35 = secure-storage FIFO API; affinst_suspend writes NO descriptor
+   (only 0xd9013f08 flag); BL2 unsigned = plaintext ARC, writes no descriptor;
+   BL30 suspend-entry handler (0x10005288) REBUILDS the descriptor every suspend
+   (memset→AP-flag spin→register) — entry source = SCPI mailbox arg blocks
+   (next RE target). CONSEQUENCE: press rounds are pure EXP-A semantics
+   (arm2/arm6 SMC = inert); ir_arm PIN_SEL mux still real. gxl-ao-wake SMC-arm
+   design INVALID (exit_reg-read + key-synthesis half survives).
 ## CURRENT BLOCKER (revised 2026-12-13 06:3x): boards unchanged (.136/.197 DARK,
    .104/.178 UP old-vrtc-ko-live suspend-refused) — critical path unchanged:
    .136 return → V=1024 rung → press rounds. **BL31 DECRYPTED (docs/bl31-re-findings.md):
@@ -261,6 +275,9 @@ NEXT-BOOT CHECKLIST for aml-2:
 - Wake arming = SMC `0x82000042` with reason value (pm.h: POWER_KEY_WAKEUP=6, RTC=3,
   REMOTE=2, CEC=8, ETH_PHY=10) — vendor gx_pm.c `suspend_reason_store`; BL30 log line
   "process command 00000006" matches value 6 exactly (Libre Computer field log, GXL).
+  **FALSIFIED 2026-12-13 (docs/bl31-re-findings.md §3/§6): vendor call site is dead
+  code AND the real 0x42 handler = STATUS_REG3 bit-8 sticky flag, not a reason arm.
+  NO AP wake-arm SMC exists; "process command 6" = suspend CMD code (bl30 doc §7).**
 - Resume forensics: `exit_reg = 0xc810023c` upper nibble = resume method (vendor pm node);
   `debug_reg = 0xc81000a8` = VRTC (BL30 suspend timer).
 - The real edge during suspend is eaten by BL30 (GIC dead) — vendor synthesizes the keypress
@@ -1256,6 +1273,48 @@ stage-1 rerun w/ uart-stamp.py.
    NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery (now knowing
    the SMC arm is a no-op: run arm0/EXP-A semantics first); .197 power cycle →
    stage-1 rerun w/ uart-stamp.py.
+
+## TICK 2026-12-13 06:4x→07:0x (.104/.178 UP old-vrtc-ko suspend-refused, .136/.197
+   dark — ping sweep at tick start, no power cycle): board-independent — **BL31
+   SUSPEND PATH + SIP OPS TABLE FULLY DECODED: the wake-arm hunt CLOSES NEGATIVE
+   (docs/bl31-re-findings.md §6). No AP-callable SMC arms any wake source.**
+   - Upstream anchor located: Amlogic GX ATF support IS public (ATF v2.1
+     plat/meson/gxbb, v2.2 plat/amlogic/gxl — fetched both tarballs) but the
+     upstream port has NO suspend; vendor fork (v1.0 base) carries it. v1.0
+     `plat_pm_ops` struct layout taken from include/bl31/services/psci.h@v1.0.
+   - plat_pm_ops table @0x10113b30 (writer plat_setup_psci_ops@0x10100ab8):
+     suspend=0x10100a80 writes ONLY a per-CPU flag 0xd9013f08+16·core — no
+     descriptor. gxbb_do_plat_actions=0x10100878 is a pure validator (-35 path).
+   - **sip ops table FOUND @0x10113d08** (sip_svc_plat_init@0x10100bd8 stores it
+     into [0x101be698] — §2's "no writer in image" was a scan miss: pointer-run
+     detector started past the table head). NEW tracked tool
+     `scripts/bl31-smcmap.py` extracts the full SMC-id→ops-offset→handler map
+     (38 IDs). Family verdicts: 0x10-0x1c secure storage, 0x21-0x26 shared-block
+     accessors, 0x30-0x35 bounded FIFO queue API (NOT wake registration),
+     0x67 = the client-registry query §2 misattributed to 0x42.
+   - **SMC 0x82000042 TRUE handler = 0x10100b20: STATUS_REG3 (AO 0xc810001c /
+     secure alias 0xda10001c) bit-8 sticky set/clear** (arg==1 → |=0x100,
+     else &=~0xf00). The reason-enum arm story is dead twice over (dead vendor
+     call site + boolean handler semantics). BL30 consumes only STATUS_REG3
+     bits 0-3 (resume stamp 0xd + copy to SCP_STAT[15:12] @0x10001c4c from the
+     resume path); bit 8 has no BL30 consumer (literal + computed-base scans
+     negative).
+   - BL2 unsign (`gxlimg -t bl2 -u`): plaintext ARC ("gxl g767b31d" 2021-03-19),
+     writes NO wake descriptor (literal scan negative).
+   - BL30 suspend-entry handler @0x10005288 decoded: descriptor block 0x1000d600
+     is MEMSET + REBUILT at every suspend entry (wait-flag -1 → spin on AP flag →
+     registration 0x1000508c). Entry source between memset and registration =
+     next RE target (prime suspect: SCPI mailbox arg blocks 0xd9013a00/0xd9013800
+     that BL31's scpi_set_css_power_state writes).
+   - CONSEQUENCES for the experiment queue: press rounds = pure EXP-A semantics
+     (arm2/arm6 SMC component is inert; ir_arm PIN_SEL mux remains a real write);
+     gxl-ao-wake's SMC-arm half is INVALID (exit_reg read + key-synthesis half
+     stands); EXP-B as "does arming help" is CLOSED — the only remaining
+     firmware-side hope is that BL30's static/mailbox descriptor already arms
+     the GPIOAO_7 path (press round proves it empirically).
+   NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery (arm0 first
+   now that arm2/arm6 are known-inert); BL30 mailbox-entry trace queued for the
+   next board-independent tick.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
