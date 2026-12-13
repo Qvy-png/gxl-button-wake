@@ -57,6 +57,21 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 12:2x): boards unchanged (.136/.197 DARK —
+   no power cycle; .104/.178 UP refuse-safe) — critical path unchanged: .136
+   return → V=1024 rung → press rounds. **§17 PIN_SEL-CLOBBER CONSEQUENCE LIVE-PROVEN
+   + UPSTREAM FIX DRAFTED (this tick, docs §18): mainline irq-meson-gpio has NO resume
+   hook and programs PIN_SEL only at irq-map time ⇒ after ANY suspend/resume the
+   button channel is hardware-disconnected (press → irq +0, proven on .104 by
+   simulating BL30's exact PIN_SEL0=0 write via ko poke; restore → irq +1; bonus
+   fact: mux-0 routes ch1 to noisy input 0 = ~66 spurious edges/s). Consequence for
+   the project: a resume re-arm is MANDATORY for a usable button in BOTH press
+   outcomes. NEW patches/0003-irq-meson-gpio-restore-channel-setup-on-resume.patch
+   (channel_types[] + noirq resume re-apply + probe drvdata; apply-check clean vs
+   fleet worktree, checkpatch --strict 0/0/0, COMPILES vs 7.2 tree). Fleet-local
+   alternative noted (gxl-ao-wake re-arm at PM_POST_SUSPEND). Writer of the clobber
+   still emulator-proven-only — press-round peek of 0xc1109884 settles it live.
+   No board state changed (.104 regs restored, verified 0x73a).** Was:
 ## CURRENT BLOCKER (revised 2026-12-13 12:0x): boards unchanged (.136/.197 DARK —
    no power cycle; .104/.178 UP refuse-safe) — critical path unchanged: .136
    return → V=1024 rung → press rounds. **BL30 PATCH BLOBS NOW FUNCTIONALLY PROVEN
@@ -1804,6 +1819,32 @@ NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-firs
    NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first
    (now with a mechanistic DARK prediction + live-checkable PIN_SEL0 peek);
    .197 power cycle → stage-1 rerun w/ uart-stamp.py.
+
+## TICK 2026-12-13 12:0x→12:2x (.104/.178 UP refuse-safe, .136/.197 dark — ping
+   sweep, no power cycle): board-independent + safe live probe — **§18 DELIVERED:
+   the §17 PIN_SEL-clobber side-finding upgraded to a LIVE-PROVEN production bug +
+   upstreamable fix drafted.**
+   - Source audit (7.2 fleet worktree): gpio_irq_sel_pin called ONLY from
+     request_channel <- domain_alloc (boot/map time); driver has zero PM ops;
+     IRQCHIP_PLATFORM_DRIVER_END macro accepts extra .driver initializers via
+     __VA_ARGS__ (clean hook point).
+   - Live proof on .104 (non-suspend, ko poke simulation): healthy press +1,
+     PIN_SEL0=0 press +0 + ~66 Hz spurious storm from floating input 0, restore
+     press +1. Registers verified restored (0x73a), board healthy.
+     METHODOLOGY NOTE: irq counting MUST sum all CPU columns (per-CPU read gave
+     a false +0 baseline on run 1).
+   - NEW patches/0003-irq-meson-gpio-restore-channel-setup-on-resume.patch:
+     channel_types[] saved in meson_gpio_irq_set_type, platform_set_drvdata in
+     probe, noirq-resume re-apply loop over allocated channels (sel_pin +
+     set_type). Gates: git-apply-check clean vs fleet worktree (coexists with
+     local SKIP_SET_WAKE change), checkpatch --strict 0/0/0, cross-compiled OK
+     (container needs `bc` — not in build-ko.sh's package list).
+   - Design consequence recorded: resume re-arm is mandatory in BOTH press
+     outcomes; final choice = upstream patch 0003 vs gxl-ao-wake ko re-arm
+     (decide after press round; ko route needs no kernel change).
+   NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first
+   (peek of 0xc1109884 now carries a hard prediction: 0x73a→0x0); .197 power
+   cycle → stage-1 rerun w/ uart-stamp.py; BL30-patch scope still user decision.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)

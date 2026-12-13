@@ -761,3 +761,37 @@ boot0-button-{nvic9,full,seqemu}.bin = 18f4d65f / 548edb86 / 650a6b33. Stale pre
 6ddf56c3 is DEAD — never flash it). NEW tracked tooling: scripts/bl30-emu.py,
 scripts/bl30-repack.sh; factory FIP entries preserved at ~/re-blobs/gxl-bl30/factory-entries.
 Still NEW SCOPE awaiting user — no board write.
+
+## §18 (2026-12-13 12:1x) — §17 PIN_SEL clobber: LIVE CONSEQUENCE PROVEN + UPSTREAM FIX DRAFTED (patch 0003)
+
+The §17 side-finding (REG_FN clears PIN_SEL0=0 at every suspend entry) has an AP-side
+consequence nobody had checked: mainline irq-meson-gpio.c programs the mux ONLY at
+channel allocation (gpio_irq_sel_pin called from request_channel <- domain_alloc) and
+the driver has NO PM ops at all. So after ANY suspend/resume cycle the button channel
+stays "allocated" in software but the hardware mux is gone — the button is DEAD to AP
+events until reboot, independent of whether the wake itself worked.
+
+LIVE PROOF (.104, safe non-suspend simulation of the post-suspend register state, ko
+2aaadbb9 poke/peek, summed irq32 counts):
+  healthy mux (PIN_SEL0=0x73a): gpioset press -> irq +1
+  poke PIN_SEL0=0 (BL30's exact write): press -> irq +0, AND the channel now listens to
+    input 0 which is noisy on this board: ~66 spurious edges/s observed during the window
+  poke PIN_SEL0=0x73a (the missing resume-hook): press -> irq +1 again
+First run's baseline press read +0 — /proc/interrupts per-CPU column artifact; always
+SUM all CPU columns when counting (bug class, same family as the awk misparses before).
+
+CAVEAT: the writer (BL30 clears PIN_SEL0 at suspend entry) is emulator-proven (§17), not
+yet live-confirmed — the press round's exp-ab.sh PRE/POST peek of 0xc1109884 settles it
+(prediction 0x73a -> 0x0). The consequence chain above is live-proven for the clobbered
+state regardless of who clobbers it.
+
+FIX DRAFTED: patches/0003-irq-meson-gpio-restore-channel-setup-on-resume.patch — store
+per-channel trigger type (new channel_types[]), platform_set_drvdata in probe, re-apply
+sel_pin + set_type for every allocated channel from a SET_NOIRQ resume hook (runs before
+client devices resume). git-apply-check CLEAN vs the 7.2 fleet worktree (coexists with
+the local SKIP_SET_WAKE experiment), checkpatch --strict 0/0/0, COMPILES vs the fleet
+worktree (podman debian:trixie + bc + aarch64 gcc; note: in-tree .o build needs bc in
+the container — build-ko.sh's package list lacks it).
+Fleet-local alternative (if upstream is slow): gxl-ao-wake ko re-arms ch1<-7 + EDGE_POL
+at PM_POST_SUSPEND — same writes, zero upstream surface. Decision awaits press-round
+verdict (if arm0 wakes, the resume re-arm is MANDATORY for a usable button either way).

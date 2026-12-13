@@ -1,0 +1,109 @@
+From: qvy <delaguilarobin5@gmail.com>
+Subject: [PATCH] irqchip/meson-gpio: restore channel setup after suspend/resume
+
+The input-mux (PIN_SEL) and polarity (EDGE_POL) registers of the Amlogic
+GPIO interrupt multiplexer are only programmed when a channel is
+allocated (domain alloc / irq_set_type). On GX SoCs the AO suspend
+firmware (BL30) clears the PIN_SEL registers at every suspend entry as
+part of its own wake-arming bookkeeping, while the CBUS domain itself
+stays powered. After resume the driver still considers the channels
+allocated, but the hardware mux no longer routes the client pin: the
+interrupts silently die until the machine is rebooted.
+
+This was confirmed on a GXLX2 (S905L2) board: with a gpio-keys button
+mapped on channel 1 (PIN_SEL0 = 0x73a), zeroing PIN_SEL0 — exactly what
+the firmware does at suspend entry — makes further pin edges stop
+raising the channel interrupt, and re-applying the saved mux value
+restores it.
+
+Keep the per-channel trigger type alongside the already-stored channel
+hwirq and re-apply the mux and trigger configuration of every allocated
+channel from a noirq system-sleep resume callback, which runs before
+any client device resumes.
+
+Signed-off-by: qvy <delaguilarobin5@gmail.com>
+---
+--- a/drivers/irqchip/irq-meson-gpio.c
++++ b/drivers/irqchip/irq-meson-gpio.c
+@@ -243,6 +243,7 @@
+ 	const struct meson_gpio_irq_params *params;
+ 	void __iomem *base;
+ 	u32 channel_irqs[MAX_NUM_CHANNEL];
++	u32 channel_types[MAX_NUM_CHANNEL];
+ 	DECLARE_BITMAP(channel_map, MAX_NUM_CHANNEL);
+ 	raw_spinlock_t lock;
+ };
+@@ -524,6 +525,8 @@
+ 	if (ret)
+ 		return ret;
+ 
++	ctl->channel_types[meson_gpio_irq_get_channel_idx(ctl, channel_hwirq)] = type;
++
+ 	return irq_chip_set_type_parent(data,
+ 					meson_gpio_irq_type_output(type));
+ }
+@@ -627,6 +630,46 @@
+ 	meson_gpio_irq_release_channel(ctl, channel_hwirq);
+ }
+ 
++static int __maybe_unused meson_gpio_irq_resume(struct device *dev)
++{
++	struct meson_gpio_irq_controller *ctl = dev_get_drvdata(dev);
++	unsigned int idx;
++	int ret;
++
++	/*
++	 * The platform firmware may reprogram the interrupt multiplexer
++	 * while the AP is powered down: on Amlogic GX SoCs the BL30
++	 * suspend handler clears the PIN_SEL registers at suspend entry,
++	 * leaving allocated channels wired to the wrong (or a floating)
++	 * input after resume. Re-apply the mux and trigger configuration
++	 * of every allocated channel from the driver's software state.
++	 */
++	for (idx = 0; idx < ctl->params->nr_channels; idx++) {
++		if (!test_bit(idx, ctl->channel_map))
++			continue;
++
++		ctl->params->ops.gpio_irq_sel_pin(ctl, idx,
++						 ctl->channel_irqs[idx]);
++
++		if (!ctl->channel_types[idx])
++			continue;
++
++		ret = ctl->params->ops.gpio_irq_set_type(ctl,
++						       ctl->channel_types[idx],
++						       &ctl->channel_irqs[idx]);
++		if (ret)
++			dev_warn(dev,
++				 "failed to restore trigger for channel %u: %d\n",
++				 idx, ret);
++	}
++
++	return 0;
++}
++
++static const struct dev_pm_ops meson_gpio_irq_pm_ops __maybe_unused = {
++	SET_NOIRQ_SYSTEM_SLEEP_PM_OPS(NULL, meson_gpio_irq_resume)
++};
++
+ static const struct irq_domain_ops meson_gpio_irq_domain_ops = {
+ 	.alloc		= meson_gpio_irq_domain_alloc,
+ 	.free		= meson_gpio_irq_domain_free,
+@@ -704,6 +747,8 @@
+ 		goto free_channel_irqs;
+ 	}
+ 
++	platform_set_drvdata(pdev, ctl);
++
+ 	pr_info("%d to %d gpio interrupt mux initialized\n",
+ 		ctl->params->nr_hwirq, ctl->params->nr_channels);
+ 
+@@ -719,7 +764,7 @@
+ 
+ IRQCHIP_PLATFORM_DRIVER_BEGIN(meson_gpio_intc)
+ IRQCHIP_MATCH("amlogic,meson-gpio-intc", meson_gpio_irq_probe)
+-IRQCHIP_PLATFORM_DRIVER_END(meson_gpio_intc)
++IRQCHIP_PLATFORM_DRIVER_END(meson_gpio_intc, .pm = pm_sleep_ptr(&meson_gpio_irq_pm_ops))
+ 
+ MODULE_AUTHOR("Jerome Brunet <jbrunet@baylibre.com>");
+ MODULE_DESCRIPTION("Meson GPIO Interrupt Multiplexer driver");
