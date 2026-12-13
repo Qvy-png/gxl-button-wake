@@ -72,6 +72,8 @@ LOG=/root/exp-g.log
 exec >>"$LOG" 2>&1
 echo "=== $(date -Is) EXP-G stage2 prewrite V=$D"
 [ -e /sys/kernel/gxl_wake/debug ] || { echo "FATAL: ko debug attr gone"; exit 1; }
+RTC=$(for r in /sys/class/rtc/rtc*; do grep -q meson-vrtc "$r/name" 2>/dev/null && basename "$r"; done | head -1)
+[ -n "$RTC" ] || { echo "FATAL: no meson-vrtc rtc device"; exit 1; }
 echo 0 > /sys/class/rtc/$RTC/wakealarm
 echo "$D" > /sys/kernel/gxl_wake/debug
 RB=$(cat /sys/kernel/gxl_wake/debug)
