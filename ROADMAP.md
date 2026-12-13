@@ -57,6 +57,28 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 12:5x): boards unchanged (.136/.197 DARK —
+   no power cycle; .104/.178 UP refuse-safe) — critical path unchanged: .136
+   return → V=1024 rung → press rounds. **KO RESUME RE-ARM DELIVERED + LATENT
+   PROBE-EBUSY BUG FIXED (this tick, docs/bl30-re §19): gxl-ao-wake now carries
+   the mandatory gpio_intc re-arm (snapshot 4 words at PM_SUSPEND_PREPARE,
+   restore changed ones at PM_POST_SUSPEND before dpm_resume_noirq; optional
+   reg entry 1 = 0xc1109880 window — generic restore of whatever mainline
+   programmed, not a hardcoded ch1 write). ko md5 ed522e98 (supersedes
+   6bd47964), v3 DTB rebuilt 989374ba (supersedes 50c893e6; v2 bit-exact
+   unchanged 6a3f1ca4), build-dtb.sh gained the re-arm-reg gate. AUDIT FINDING:
+   the old ko used devm_ioremap_resource on the AO window which aobus pinctrl
+   PARTIALLY CLAIMS (/proc/iomem .104: mux/gpio/pull @c8100014/24/2c) — probe
+   would have EBUSY'd on the first live bind (ko was never bound live); fixed
+   to plain devm_ioremap (the poke/peek live-proven pattern). CONFIG_OF_OVERLAY
+   NOT set on fleet kernel ⇒ no overlay test path; live validation of the
+   re-arm defers to the v3 deploy (post press-round). Evidence note: with the
+   re-arm ko live, its "firmware clobber restored" dmesg line IS the §17
+   clobber proof (raw POST peek would show the restored value); default press
+   round stays v2 + gxl-wake-test (peek 0x73a→0x0 prediction applies).
+   Worktree .config re-poisoned 12:30 (WiFi-loop olddefconfig hazard recurred)
+   — reseeded from .104 /boot/config, BTF guard caught it pre-build; bc added
+   to build-ko.sh. No board state changed.** Was:
 ## CURRENT BLOCKER (revised 2026-12-13 12:2x): boards unchanged (.136/.197 DARK —
    no power cycle; .104/.178 UP refuse-safe) — critical path unchanged: .136
    return → V=1024 rung → press rounds. **§17 PIN_SEL-CLOBBER CONSEQUENCE LIVE-PROVEN
@@ -1845,6 +1867,40 @@ NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-firs
    NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first
    (peek of 0xc1109884 now carries a hard prediction: 0x73a→0x0); .197 power
    cycle → stage-1 rerun w/ uart-stamp.py; BL30-patch scope still user decision.
+
+## TICK 2026-12-13 12:3x→12:5x (.104/.178 UP refuse-safe, .136/.197 dark — ping
+   sweep at tick start, no power cycle): board-independent — **§19 DELIVERED:
+   the ko resume re-arm IMPLEMENTED + a latent production-ko bug killed.**
+   - `src/gxl-ao-wake` gained the gpio_intc resume re-arm (docs/bl30-re-findings
+     §19): optional reg entry 1 = CBUS gpio_intc block (0xc1109880, 0x10);
+     PM_SUSPEND_PREPARE snapshots the 4 words (EDGE_POL/PIN_03_SEL/PIN_47_SEL/
+     FILTER_SEL, mainline layout verified vs worktree irq-meson-gpio.c),
+     PM_POST_SUSPEND restores any changed word with a per-word dev_info line.
+     Snapshot-at-entry beats a hardcoded ch1 write: correct for every allocated
+     channel + survives probe-order reallocation. Notifier placement == patch
+     0003's noirq-resume point, so the ko route fully covers the design
+     requirement WITHOUT a kernel rebuild — the upstream-vs-ko decision now
+     costs nothing either way.
+   - LATENT BUG FOUND BY AUDIT: entry 0 was mapped with devm_ioremap_resource,
+     but /proc/iomem on .104 shows aobus pinctrl claims sub-ranges inside
+     0xc8100000..0x400 → region request would EBUSY the probe on the FIRST
+     live bind (the ko had never been bound — would have eaten a press-round
+     session). Fixed: plain devm_ioremap both windows (gxl-wake-test poke
+     pattern, live-proven on both). gpio_intc block itself unclaimed.
+   - ARTIFACTS: ko rebuilt md5 ed522e98 (supersedes 6bd47964), v3 DTB rebuilt
+     989374ba with BOTH reg entries (supersedes 50c893e6), v2 bit-exact
+     unchanged (6a3f1ca4); build-dtb.sh new gate verifies the re-arm reg
+     INSIDE the ao-wake node; aml3 runbook ledger updated.
+   - BLOCKED PATH NOTED: CONFIG_OF_OVERLAY is not set on the fleet kernel ⇒
+     no configfs-overlay to bind the ko awake on .104; live validation of the
+     restore path rides the v3 deploy after the press verdict.
+   - BUILD HAZARD RECURRED: worktree .config poisoned at 12:30 (BTF "not set"
+     — WiFi-loop olddefconfig-without-CROSS_COMPILE class AGAIN); reseeded
+     from .104 /boot/config + in-container olddefconfig with dwarves; the
+     build-ko.sh BTF guard caught it before any bad artifact shipped. bc
+     added to build-ko.sh package list (§18 in-tree-build note).
+   NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first;
+   .197 power cycle → stage-1 rerun w/ uart-stamp.py; BL30-patch scope user decision.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)

@@ -9,9 +9,13 @@
 	 *   2. rebuild dtbs, deploy per ROADMAP DTB rules,
 	 *   3. install gxl-ao-wake.ko (modules dir or insmod at boot).
 	 *
-	 * Single reg entry = AO ctrl window (exit_reg 0xc810023c). The old
-	 * optional SECOND entry (inferred AO gpio-irq mirror 0xc81009880)
-	 * is DEAD per docs/bl30-re-findings.md §7/§10 — never include it.
+	 * Entry 0 = AO ctrl window (exit_reg 0xc8100000,
+	 * exit nibble @0x23c). SECOND entry = CBUS gpio_intc block:
+	 * enables the resume re-arm that restores the PIN_SEL mux BL30
+	 * clears at every suspend entry (docs/bl30-re §17/§18 — without
+	 * it the button is hardware-deaf after any resume). The old
+	 * inferred AO mirror 0xc81009880 stays DEAD per §7/§10 — never
+	 * include it.
 	 *
 	 * amlogic,wake-nibbles = bitmask of exit_reg upper nibbles treated
 	 * as button wake. Default in driver = 0x44 (BIT(2) REMOTE |
@@ -22,7 +26,8 @@
 	 */
 	ao-wake {
 		compatible = "amlogic,gxl-ao-wake";
-		reg = <0x0 0xc8100000 0x0 0x400>;
+		reg = <0x0 0xc8100000 0x0 0x400>,
+		      <0x0 0xc1109880 0x0 0x10>;
 		amlogic,wake-nibbles = <0x44>;
 		linux,keycode = <116>;		/* KEY_POWER */
 	};

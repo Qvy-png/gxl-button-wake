@@ -30,13 +30,17 @@ Internal pull-up comes from the DTB (`bias-pull-up` on GPIOAO_7), no external re
      `dt/ao-wake-snippet.dtsi` into the board DTS (rouge tree archive dt/ +
      repo dt/ — BOTH, they are synced as of 2026-12-12 19:4x),
      rebuild DTB (`scripts/build-dtb.sh`), deploy to /usr/lib/linux-image-*/amlogic/ AND
-     /boot/dtb*/amlogic/, install artifacts/gxl-ao-wake.ko (md5 6bd47964)
+     /boot/dtb*/amlogic/, install artifacts/gxl-ao-wake.ko (md5 ed522e98)
      into /usr/lib/modules/$(uname -r)/extra/ + depmod. Set
-     `amlogic,wake-nibbles` to BIT of the observed nibble.
+     `amlogic,wake-nibbles` to BIT of the observed nibble. The ko ALSO
+     carries the mandatory resume re-arm (reg entry 1 = gpio_intc block):
+     BL30 clears PIN_SEL at every suspend entry, so without it the button
+     is hardware-deaf after any resume (docs/bl30-re §17/§18).
    - Press round DARK: no DTB/ko combo can arm the wake (no AP-callable SMC
      exists, BL30 descriptor never written) — remaining path = BL30 seqemu
      blob patch (docs/bl30-re-findings.md §14c/§15), NEW SCOPE user decision.
-     The gxl-ao-wake resume half is needed in BOTH outcomes.
+     The gxl-ao-wake resume half (key synthesis + gpio_intc re-arm) is
+     needed in BOTH outcomes.
 4. `apt-mark hold linux-image-edge-meson64 linux-dtb-edge-meson64` — ALREADY SET
    on rouge-c (2026-12-10 clobber recovery); re-verify, an apt upgrade re-ships
    stock DTBs and re-enables the 1632 boost → hard hang.

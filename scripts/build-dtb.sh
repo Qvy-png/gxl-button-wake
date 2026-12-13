@@ -48,6 +48,14 @@ check "$B" 'amlogic,gxl-ao-wake'           no  "v2 has NO ao-wake node"
 check "$V" 'amlogic,gxl-ao-wake'           yes "v3 has ao-wake compatible"
 check "$V" 'amlogic,wake-nibbles'          yes "v3 ao-wake carries wake-nibbles"
 check "$V" 'linux,keycode'                 yes "v3 ao-wake carries keycode"
+# v3 ao-wake node must carry the gpio_intc re-arm window as reg entry 1
+# (checked INSIDE the node — the gpio_intc node name contains c1109880 too)
+if "$DTCD" -I dtb -O dts "$V" 2>/dev/null \
+     | awk '/ao-wake \{/{c=1} c&&/\};/{exit} c' | grep -q 'c1109880'; then
+  echo "PASS: $(basename "$V") ao-wake carries gpio_intc re-arm reg"
+else
+  echo "FAIL: v3 ao-wake MISSING gpio_intc re-arm reg entry"; exit 1
+fi
 # cpu-boost must be disabled in BOTH (fleet darkness guard)
 for f in "$B" "$V"; do
   st=$("$DTCD" -I dtb -O dts "$f" 2>/dev/null | awk '/cpu-boost/{c=1} c&&/status/{print;exit}')

@@ -15,7 +15,7 @@ podman run --rm --security-opt label=disable \
   MOD=$1
   apt-get -qq update >/dev/null
   apt-get -qq -y install build-essential gcc-aarch64-linux-gnu \
-      binutils-aarch64-linux-gnu flex bison libelf-dev dwarves >/dev/null 2>&1
+      binutils-aarch64-linux-gnu flex bison libelf-dev dwarves bc >/dev/null 2>&1
   # syncconfig is MANDATORY: M= builds never regenerate autoconf.h from .config,
   # so a stale autoconf silently produces wrong struct-module offsets (BTF fields
   # shift .exit by 24B -> module loads [permanent], rmmod EBUSY — proven 2026-12-12).

@@ -27,10 +27,30 @@
  * whichever way the AO gets armed, the wake edge stays invisible to Linux
  * and the keypress must be synthesized here.
  *
+ * RESUME RE-ARM (docs/bl30-re-findings.md §17/§18, added 2026-12-13):
+ * BL30 clears the CBUS gpio_intc PIN_SEL mux at EVERY suspend entry
+ * (registration fn clears PIN_SEL0 before its own arming; emulator-proven
+ * + live-proven on .104 by simulating the exact write), and mainline
+ * irq-meson-gpio programs PIN_SEL only at irq-map time with no resume
+ * hook — so after any suspend/resume the button is hardware-deaf until
+ * reboot. A resume re-arm is mandatory in BOTH press outcomes; this ko
+ * route needs no kernel rebuild (upstream alternative: patches/0003).
+ * Snapshot the gpio_intc register block at PM_SUSPEND_PREPARE and restore
+ * any word BL30 changed at PM_POST_SUSPEND (notifier chain runs before
+ * dpm_resume_noirq, same placement as patch 0003).
+ *
+ * MAPPING NOTE: plain devm_ioremap, NOT devm_ioremap_resource — the AO
+ * window 0xc8100000 is partially claimed by aobus pinctrl (mux/gpio/pull
+ * sub-ranges visible in /proc/iomem on .104), so a region request would
+ * fail probe with EBUSY; the gxl-wake-test ko's plain ioremap of the same
+ * windows is the live-proven pattern.
+ *
  * DT binding (board DTS):
  *	ao-wake {
  *		compatible = "amlogic,gxl-ao-wake";
- *		reg = <0 0xc8100000 0 0x400>;   (exit_reg @0x23c)
+ *		reg = <0 0xc8100000 0 0x400>,   (entry 0: exit_reg @0x23c)
+ *		      <0 0xc1109880 0 0x10>;    (entry 1 optional: CBUS
+ *		 * gpio_intc block — presence enables the resume re-arm)
  *		amlogic,wake-nibbles = <0x44>;  (optional bitmask of exit
  *		 * nibbles treated as button wake; default 0x44 =
  *		 * BIT(2 REMOTE)|BIT(6 POWER_KEY) — the press round pins
@@ -56,19 +76,50 @@
 /* within the AO ctrl window (reg entry 0) */
 #define AO_EXIT_OFF		0x23c	/* upper nibble = resume method */
 
+/* CBUS gpio_intc block (reg entry 1, optional) — mainline irq-meson-gpio
+ * register layout: EDGE_POL 0x00, PIN_03_SEL 0x04, PIN_47_SEL 0x08,
+ * FILTER_SEL 0x0c.
+ */
+#define GPIO_INTC_WORDS		4
+
 struct gxl_ao_wake {
 	struct device *dev;
 	void __iomem *ao_ctrl;
+	void __iomem *gpio_intc;	/* NULL = re-arm disabled */
 	struct input_dev *input;
 	struct notifier_block pm_nb;
 	u32 nibble_mask;
 	u32 keycode;
 	u32 pre_exit;		/* exit nibble snapshot at suspend entry */
+	u32 intc_saved[GPIO_INTC_WORDS];
 };
 
 static u32 resume_method(const struct gxl_ao_wake *aw)
 {
 	return readl(aw->ao_ctrl + AO_EXIT_OFF) >> 28;
+}
+
+static void gxl_ao_wake_intc_snapshot(struct gxl_ao_wake *aw)
+{
+	int i;
+
+	for (i = 0; i < GPIO_INTC_WORDS; i++)
+		aw->intc_saved[i] = readl(aw->gpio_intc + 4 * i);
+}
+
+static void gxl_ao_wake_intc_restore(struct gxl_ao_wake *aw)
+{
+	int i;
+
+	for (i = 0; i < GPIO_INTC_WORDS; i++) {
+		u32 cur = readl(aw->gpio_intc + 4 * i);
+
+		if (cur == aw->intc_saved[i])
+			continue;
+		writel(aw->intc_saved[i], aw->gpio_intc + 4 * i);
+		dev_info(aw->dev, "gpio_intc word[%d]@0x%x: 0x%08x -> 0x%08x (firmware clobber restored)\n",
+			 i, 4 * i, cur, aw->intc_saved[i]);
+	}
 }
 
 static int gxl_ao_wake_pm_notify(struct notifier_block *nb,
@@ -80,8 +131,12 @@ static int gxl_ao_wake_pm_notify(struct notifier_block *nb,
 	switch (event) {
 	case PM_SUSPEND_PREPARE:
 		aw->pre_exit = resume_method(aw);
+		if (aw->gpio_intc)
+			gxl_ao_wake_intc_snapshot(aw);
 		break;
 	case PM_POST_SUSPEND:
+		if (aw->gpio_intc)
+			gxl_ao_wake_intc_restore(aw);
 		method = resume_method(aw);
 		if (aw->nibble_mask & BIT(method)) {
 			/* pre_exit == method => the nibble already read this
@@ -121,9 +176,24 @@ static int gxl_ao_wake_probe(struct platform_device *pdev)
 	of_property_read_u32(np, "linux,keycode", &aw->keycode);
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	aw->ao_ctrl = devm_ioremap_resource(&pdev->dev, res);
-	if (IS_ERR(aw->ao_ctrl))
-		return PTR_ERR(aw->ao_ctrl);
+	if (!res)
+		return -EINVAL;
+	/* Plain devm_ioremap: the AO window is partially claimed by aobus
+	 * pinctrl sub-ranges, so devm_ioremap_resource would EBUSY the
+	 * probe (see header MAPPING NOTE).
+	 */
+	aw->ao_ctrl = devm_ioremap(&pdev->dev, res->start, resource_size(res));
+	if (!aw->ao_ctrl)
+		return -ENOMEM;
+
+	/* Optional entry 1: CBUS gpio_intc block -> resume re-arm enabled */
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
+	if (res) {
+		aw->gpio_intc = devm_ioremap(&pdev->dev, res->start,
+					     resource_size(res));
+		if (!aw->gpio_intc)
+			return -ENOMEM;
+	}
 
 	aw->input = devm_input_allocate_device(&pdev->dev);
 	if (!aw->input)
@@ -142,9 +212,14 @@ static int gxl_ao_wake_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, aw);
 
-	dev_info(&pdev->dev, "loaded: wake-nibble mask=0x%x keycode=%u exit=0x%x\n",
+	dev_info(&pdev->dev, "loaded: wake-nibble mask=0x%x keycode=%u exit=0x%x re-arm=%s\n",
 		 aw->nibble_mask, aw->keycode,
-		 readl(aw->ao_ctrl + AO_EXIT_OFF));
+		 readl(aw->ao_ctrl + AO_EXIT_OFF),
+		 aw->gpio_intc ? "on" : "off");
+	if (aw->gpio_intc)
+		dev_info(&pdev->dev, "gpio_intc @probe: 0x%08x 0x%08x 0x%08x 0x%08x\n",
+			 readl(aw->gpio_intc + 0x0), readl(aw->gpio_intc + 0x4),
+			 readl(aw->gpio_intc + 0x8), readl(aw->gpio_intc + 0xc));
 	return 0;
 }
 

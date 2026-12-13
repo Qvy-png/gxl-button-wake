@@ -795,3 +795,40 @@ the container — build-ko.sh's package list lacks it).
 Fleet-local alternative (if upstream is slow): gxl-ao-wake ko re-arms ch1<-7 + EDGE_POL
 at PM_POST_SUSPEND — same writes, zero upstream surface. Decision awaits press-round
 verdict (if arm0 wakes, the resume re-arm is MANDATORY for a usable button either way).
+
+## §19 (2026-12-13 12:4x) — ko resume re-arm IMPLEMENTED + latent probe-EBUSY bug found
+
+The §18 fleet-local alternative is now REAL: `src/gxl-ao-wake` carries the resume
+re-arm (ko md5 ed522e98, supersedes 6bd47964; v3 DTB rebuilt 989374ba, supersedes
+50c893e6; v2 bit-exact unchanged 6a3f1ca4).
+
+- Design: optional reg entry 1 = CBUS gpio_intc block (0xc1109880, 0x10). At
+  PM_SUSPEND_PREPARE snapshot the 4 words (EDGE_POL/PIN_03_SEL/PIN_47_SEL/
+  FILTER_SEL — mainline irq-meson-gpio layout verified in the 7.2 worktree);
+  at PM_POST_SUSPEND restore any word that differs, dev_info-logging each
+  "firmware clobber restored" line. Snapshot-at-entry/restore-at-resume is
+  strictly better than a hardcoded ch1 write: it restores whatever mainline
+  programmed (mux+polarity+filter), for every channel, and stays correct if
+  the button allocation moves (probe-order dependent). PM notifier runs
+  before dpm_resume_noirq — same placement as upstream patch 0003.
+- LATENT BUG FOUND (audit, not runtime): the ko mapped reg entry 0 with
+  devm_ioremap_resource — but /proc/iomem on .104 shows aobus pinctrl claims
+  sub-ranges INSIDE 0xc8100000..0x400 (mux/gpio/pull @14/24/2c), so the region
+  request would have EBUSY'd probe on the first live bind. The ko was built
+  but NEVER bound, so this would have eaten a press-round session. Fixed:
+  plain devm_ioremap for both windows (the gxl-wake-test poke/peek pattern,
+  live-proven on both windows). gpio_intc block itself is unclaimed in iomem.
+- CONFIG_OF_OVERLAY is NOT set on the fleet kernel (verified .104
+  /boot/config) ⇒ no configfs-overlay path to bind the ko on a live board
+  without a DTB deploy — awake validation of the restore path is deferred to
+  the v3 DTB deploy (post press-round verdict).
+- PRESS-ROUND EVIDENCE NOTE: with the re-arm ko live, the POST peek of
+  0xc1109884 shows the RESTORED value — the ko's own "gpio_intc word[1]...
+  firmware clobber restored" dmesg line becomes the live clobber evidence
+  (arguably better than the raw peek). Default press round stays on v2 +
+  gxl-wake-test (peek evidence); the §17 prediction 0x73a→0x0 applies there.
+- Worktree hazard recurred AGAIN: .config poisoned 12:30 (BTF "not set" —
+  shared-tree olddefconfig-without-CROSS_COMPILE class, WiFi loop). Reseeded
+  from .104 /boot/config + in-container olddefconfig (pahole present).
+  build-ko.sh BTF guard caught it pre-build (zero bad artifacts shipped).
+  Added bc to build-ko.sh package list (§18 note).
