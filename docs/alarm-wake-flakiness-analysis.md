@@ -184,3 +184,32 @@ EXP-A's 23:2x "no-alarm suspend stayed DARK => no unconditional AO-GPIO wake"
 conclusion is POISONED: .136 ran the old ko then (dead-code clear => stale
 alarm_time => suspend either refused via 0001 or re-armed a stale countdown) —
 EXP-A stays open and needs the user press round anyway.
+
+## 2026-12-13 02:1x — FREEZE-DURATION RE-VERIFICATION (the open item above): CLOSED
+
+Raw evidence for the 23:2x "2-15 ms freeze" figures is UNRECOVERABLE: it lived
+only in live dmesg of .104's 22:31 boot — that boot's journald was still volatile
+(persistence enabled 00:1x but the flush archived only what was in RAM at that
+moment; `journalctl -b -1` on the current board contains no PM lines from 23:2x),
+kern.log was truncated at the 00:48 rsyslog restart with no rotation archive, and
+the board-side /root/exp-d*.log hold only the 95-byte rtcwake banners.
+
+Adjudication therefore rests on the SURVIVING measurements, all entry->exit spans:
+- .104 EXP-D runs (read live at the 00:1x tick, before that boot was lost):
+  1.2 s and 1.4 s for "8 s" alarms (stock driver wrote remaining ~6-8 as the
+  countdown value).
+- .136 EXP-G V=8 prewrite (01:39 tick, fixed awk, kernel PM stamps): 1.046 s.
+
+Under M4 (8 Hz tick): value 7-8 => 0.875-1.0 s freeze + ~0.05-0.4 s entry/exit
+overhead => predicted spans 0.9-1.4 s — FITS all three observations.
+Under M2 (32.768 kHz): value 7-8 => 0.23-0.24 ms freeze => spans would be pure
+overhead, and the 23:2x ms figures become the ONLY consistent reading — but M2 is
+independently DEAD (V=32768 DARK >420 s; M2 predicted ~1 s).
+=> VERDICT: the 23:2x ms-freeze figures were an overhead-only misparse (same awk
+bug class later proven in exp-g.sh); they are FORMALLY DISCOUNTED. All trustworthy
+duration data is consistent with M4. No contradiction remains.
+
+Follow-up when .136 returns (self-wake ~02:55 or power cycle): pull the V=8 run's
+exact PM stamps from its now-persistent journal (`journalctl -k --since ...` of
+that boot) as a second independent read of the 1.046 s span, then run the V=1024
+rung to pin the rate.

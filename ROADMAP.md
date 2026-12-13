@@ -57,10 +57,15 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
-## CURRENT BLOCKER (revised 2026-12-13 02:0x): .136 DARK (EXP-G stage-2 V=32768 —
+## CURRENT BLOCKER (revised 2026-12-13 02:1x): .136 DARK (EXP-G stage-2 V=32768 —
    M4 predicts SELF-WAKE ~02:55 CET: value/8 s = 68 min; CHECK BEFORE power cycle,
    it is a free M4 confirmation) + .197 DARK (4th cycle owed). .104/.178 UP but run
-   the OLD ko live (stale alarm_time ⇒ suspends REFUSE = safe). Was:
+   the OLD ko live (stale alarm_time ⇒ suspends REFUSE = safe).
+   02:1x tick: freeze-duration contradiction RE-VERIFIED & CLOSED — raw 23:2x ms
+   evidence unrecoverable (volatile journal, kern.log truncated), surviving spans
+   (1.046/1.2/1.4 s) all FIT M4; ms figures formally discounted
+   (docs/alarm-wake-flakiness-analysis.md §02:1x). On .136 return: re-read its
+   persistent journal for the V=8 span, then V=1024 rung. Was:
 ## CURRENT BLOCKER (revised 2026-12-13 01:3x): .197 DARK again (EXP-G stage-1 resume
    crash — 4th power cycle owed); .136 UP + fully armed with the FIXED vrtc ko
    (clear-on-disable now proven live); .104/.178 UP but run the OLD ko live —
@@ -899,6 +904,23 @@ NEXT-BOOT CHECKLIST for aml-2:
    NEXT: ping .136 at ~02:55 (M4 self-wake check, free rate proof); .197 power cycle
    (4th); on .136 return → V=1024 rung (safe, pins rate) → then EXP-A/B press rounds
    with user at bench; .104/.178 pick up fixed ko at next natural boot.
+
+## TICK 2026-12-13 02:0x→02:1x (.104/.178 UP, .136/.197 dark; .136 M4 self-wake due
+   ~02:55 — next ticks ping first): freeze-duration re-verification CLOSED (the
+   01:39 tick's open item: "23:2x ms-freeze figures CONTRADICT M4 — re-verify from
+   persistent journals"). Raw evidence UNRECOVERABLE: .104's 22:31 boot journal was
+   volatile at the time and is absent from the current persistent archive
+   (`journalctl -b -1` has no PM lines from 23:2x), kern.log truncated at the 00:48
+   rsyslog restart with no rotation, board-side exp-d*.log = 95-byte rtcwake banners
+   only. Adjudicated on surviving spans instead: 1.046 s (V=8, fixed awk) + 1.2/1.4 s
+   (.104 EXP-D, read live at 00:1x) all fit M4 (value 7-8 ⇒ 0.9-1.0 s freeze +
+   overhead); the ms figures were an overhead-only misparse (same awk-bug class
+   proven in exp-g.sh at 01:39) and are FORMALLY DISCOUNTED — no contradiction
+   against M4 remains. Full write-up: docs/alarm-wake-flakiness-analysis.md §02:1x.
+   Follow-up queued for .136 return: re-read its persistent journal for an
+   independent V=8 span read, then the V=1024 rate rung.
+   NEXT: 02:55 ping .136 (M4 self-wake = free rate confirmation); .197 power cycle
+   (4th); press rounds user-present on .104/.136.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)
