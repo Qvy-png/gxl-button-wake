@@ -30,7 +30,7 @@ Internal pull-up comes from the DTB (`bias-pull-up` on GPIOAO_7), no external re
      `dt/ao-wake-snippet.dtsi` into the board DTS (rouge tree archive dt/ +
      repo dt/ — BOTH, they are synced as of 2026-12-12 19:4x),
      rebuild DTB (`scripts/build-dtb.sh`), deploy to /usr/lib/linux-image-*/amlogic/ AND
-     /boot/dtb*/amlogic/, install artifacts/gxl-ao-wake.ko (md5 ed522e98)
+     /boot/dtb*/amlogic/, install artifacts/gxl-ao-wake.ko (md5 fbcd1ad4)
      into /usr/lib/modules/$(uname -r)/extra/ + depmod. Set
      `amlogic,wake-nibbles` to BIT of the observed nibble. The ko ALSO
      carries the mandatory resume re-arm (reg entry 1 = gpio_intc block):

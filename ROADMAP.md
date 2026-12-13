@@ -57,6 +57,30 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 13:0x): boards unchanged (.136/.197 DARK —
+   no power cycle, .197 UART re-probed echo-dead; .104/.178 UP refuse-safe) —
+   critical path unchanged: .136 return → V=1024 rung → press rounds.
+   **VERMAGIC POISON FOUND BY LOAD TEST + BUILD PIPELINE FIXED (this tick): the
+   12:5x gxl-ao-wake ko (ed522e98) carried vermagic '7.2.15' WITHOUT the
+   -edge-meson64 suffix — insmod on .104 refused (ENOEXEC). Root cause: this
+   kernel's Makefile composes the release via scripts/setlocalversion which
+   appends ${LOCALVERSION} only when kernel.release/utsrelease.h are
+   REGENERATED — syncconfig does NOT touch them; the 12:30 WiFi-loop poison run
+   rewrote them to bare '7.2.15+' and every M= build since bakes that. The
+   earlier good builds (gxl-wake-test 2aaadbb9, vrtc 96027d8d) rode the original
+   Armbian-generated utsrelease.h — the whole class was latent until the reseed.
+   FIX in build-ko.sh: explicit `make include/config/kernel.release
+   include/generated/utsrelease.h` WITH LOCALVERSION=-edge-meson64 after
+   syncconfig + utsrelease.h suffix grep + final VERMAGIC GUARD on the ko
+   (modinfo must read 7.2.15-edge-meson64). Worktree .config was ALSO re-poisoned
+   again (BTF not set) — reseeded from .104 /boot/config per standing rule.
+   ko REBUILT md5 fbcd1ad4 (supersedes ed522e98; runbook ledger updated),
+   LOAD-TESTED on .104: insmod OK (inert, no DT node), rmmod OK. v3 DTB 989374ba
+   unaffected (no vermagic). Staged /root on .104+.178. HAZARD NOTE for the WiFi
+   loop: gxl-wifi/scripts/build-ko.sh has the same syncconfig-only pattern —
+   its next ko build would bake the poisoned vermagic until it gains the same
+   regeneration+guard (worktree files are correct NOW, but any olddefconfig-with
+   -out-LOCALVERSION run re-poisons them). Was:
 ## CURRENT BLOCKER (revised 2026-12-13 12:5x): boards unchanged (.136/.197 DARK —
    no power cycle; .104/.178 UP refuse-safe) — critical path unchanged: .136
    return → V=1024 rung → press rounds. **KO RESUME RE-ARM DELIVERED + LATENT
@@ -1899,6 +1923,28 @@ NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-firs
      from .104 /boot/config + in-container olddefconfig with dwarves; the
      build-ko.sh BTF guard caught it before any bad artifact shipped. bc
      added to build-ko.sh package list (§18 in-tree-build note).
+   NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first;
+   .197 power cycle → stage-1 rerun w/ uart-stamp.py; BL30-patch scope user decision.
+
+## TICK 2026-12-13 12:5x→13:0x (.104/.178 UP refuse-safe, .136/.197 dark — ping
+   sweep + .197 UART echo-dead re-probe, no power cycle): board-independent —
+   **LOAD TEST OF THE NEVER-LOADED ao-wake ko CAUGHT A BUILD-PIPELINE POISON (see
+   CURRENT BLOCKER 13:0x for full root cause): ed522e98 vermagic lacked
+   -edge-meson64 ⇒ insmod ENOEXEC on any fleet board.** Deliverables this tick:
+   - build-ko.sh hardened: LOCALVERSION-aware regeneration of
+     include/config/kernel.release + include/generated/utsrelease.h (the actual
+     vermagic source — syncconfig alone never touches them), utsrelease suffix
+     grep, and a final modinfo VERMAGIC GUARD that fails the build loudly.
+   - Worktree .config found re-poisoned (BTF not set) — reseeded from .104
+     /boot/config (standing rule, third recurrence of the WiFi-loop hazard).
+   - gxl-ao-wake ko REBUILT md5 fbcd1ad4 (supersedes ed522e98): vermagic
+     7.2.15-edge-meson64 ✓, LOAD-TESTED live on .104 (insmod OK, inert without
+     DT node as expected, rmmod OK), staged /root on .104 + .178 together with
+     the v3 DTB (989374ba) so the post-press PASS deploy is copy-only.
+   - Kit audit: press-battery KO_MD5 2aaadbb9 == artifact ✓; exp-ab.sh insmods
+     the staged ko itself (line 63) so the .178 "vanished ko" is NOT a mystery —
+     deploy-test-ko.sh deliberately rmmods after its load-verify; rounds are
+     self-contained. RTC-name resolution on .104 confirmed working (rtc1).
    NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first;
    .197 power cycle → stage-1 rerun w/ uart-stamp.py; BL30-patch scope user decision.
 

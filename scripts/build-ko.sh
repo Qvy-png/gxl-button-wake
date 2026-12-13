@@ -19,7 +19,22 @@ podman run --rm --security-opt label=disable \
   # syncconfig is MANDATORY: M= builds never regenerate autoconf.h from .config,
   # so a stale autoconf silently produces wrong struct-module offsets (BTF fields
   # shift .exit by 24B -> module loads [permanent], rmmod EBUSY — proven 2026-12-12).
-  make -C /k ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- syncconfig >/dev/null
+  # LOCALVERSION MUST be passed to syncconfig too: it regenerates
+  # include/config/kernel.release + utsrelease.h, and a LOCALVERSION-less run
+  # poisons them to bare "7.2.15" — the M= build then bakes the WRONG vermagic
+  # into every later ko (proven 2026-12-13: gxl-ao-wake ed522e98 insmod EUCLEAN
+  # on the board; caught only by the load test).
+  make -C /k ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+      LOCALVERSION=-edge-meson64 syncconfig >/dev/null
+  # syncconfig does NOT regenerate kernel.release/utsrelease.h — a foreign
+  # olddefconfig run (WiFi-loop hazard) leaves them at bare "7.2.15" and the
+  # M= build then bakes that vermagic. Regenerate them explicitly through
+  # the filechk path (setlocalversion appends ${LOCALVERSION}).
+  make -C /k ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+      LOCALVERSION=-edge-meson64 include/config/kernel.release \
+      include/generated/utsrelease.h >/dev/null
+  grep -q '7\.2\.15-edge-meson64' /k/include/generated/utsrelease.h \
+    || { echo "FATAL: utsrelease.h lacks -edge-meson64 suffix"; exit 1; }
   grep -q "define CONFIG_DEBUG_INFO_BTF_MODULES" /k/include/generated/autoconf.h \
     || { echo "FATAL: autoconf.h lacks BTF_MODULES — does not match board kernel"; exit 1; }
   make -C /k M=/m -j16 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
@@ -34,5 +49,9 @@ podman run --rm --security-opt label=disable \
 cp "$WT/.wake-built.ko" "$OUT"
 rm -f "$WT/.wake-built.ko"
 modinfo "$OUT" | grep -E '^(vermagic|name)' || true
+# VERMAGIC GUARD: the board kernel is 7.2.15-edge-meson64; a ko whose vermagic
+# lacks the suffix can NEVER load there (insmod ENOEXEC/EUCLEAN). Fail loudly.
+modinfo -F vermagic "$OUT" | grep -q "7\.2\.15-edge-meson64" \
+  || { echo "FATAL: ko vermagic does not match fleet kernel (7.2.15-edge-meson64)"; exit 1; }
 md5sum "$OUT"
 echo BUILD-OK
