@@ -57,6 +57,25 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 12:0x): boards unchanged (.136/.197 DARK —
+   no power cycle; .104/.178 UP refuse-safe) — critical path unchanged: .136
+   return → V=1024 rung → press rounds. **BL30 PATCH BLOBS NOW FUNCTIONALLY PROVEN
+   (this tick, docs §17): NEW scripts/bl30-emu.py (Unicorn M3 emulation of the fleet
+   blob, MMIO traps) replaced disasm-only verification and immediately caught TWO
+   real bugs: (1) seqemu guard tested d600==0 but the suspend fn stamps d600=-1
+   (0x10003e1e, literal-resolved) before spin2 — the old blob's handler could NEVER
+   ack a press; (2) full-mode cave wrote gpio regs before REG_FN, which itself
+   clears PIN_SEL0=0 at suspend entry (NEW PRESS-ROUND FACT: BL30 destroys the
+   mainline ch1←GPIOAO_7 mux every suspend — concrete mechanism behind arm0 DARK;
+   exp-ab PRE/POST peek of 0xc1109884 will confirm live: expect 0x73a→0x0).
+   Both fixed in bl30-patch.py; end-to-end emulated press at spin2 now walks the
+   firmware's own resume path and stamps exit_reg nibble 2 (REMOTE) — full
+   button-wake chain proven in emulation. Blobs rebuilt (full 79199f66, seqemu
+   929ee92a; nvic9 unchanged), repack pipeline now tracked as scripts/bl30-repack.sh
+   (5 gates, all pass), boot0 artifacts: nvic9 18f4d65f / full 548edb86 / seqemu
+   650a6b33; STALE pre-fix blobs+boot0 DELETED (old boot0-button-seqemu 6ddf56c3 is
+   DEAD — never flash). Factory FIP entries preserved ~/re-blobs/gxl-bl30/
+   factory-entries. Still NEW SCOPE awaiting user; no board write.** Was:
 ## CURRENT BLOCKER (revised 2026-12-13 11:2x): boards unchanged (.136/.197 DARK —
    no power cycle; .104/.178 UP refuse-safe) — critical path unchanged: .136
    return → V=1024 rung → press rounds. **FLEET-BLOB VRTC RE-ANCHOR + TIMERB
@@ -1752,6 +1771,39 @@ NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-firs
    NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first
    (backstop form decided by the rung per runbook §1); .197 power cycle →
    stage-1 rerun w/ uart-stamp.py.
+
+## TICK 2026-12-13 11:2x→12:0x (.104/.178 UP refuse-safe, .136/.197 dark — ping
+   sweep, no power cycle): board-independent — **BL30 PATCH BLOBS FUNCTIONALLY
+   PROVEN via NEW Unicorn emulator; two real patch bugs found+fixed (docs §17).**
+   - `scripts/bl30-emu.py` (NEW tracked): emulates the fleet BL30 on a Unicorn
+     Cortex-M3 with MMIO traps. Test A = entry cave from REG_CALLSITE (asserts
+     NVIC ISER0/ICPR0 bit9 + gpio writes land); Test B = handler-cave guard across
+     d600 ∈ {-1,1,0}; Test C = END-TO-END patched suspend fn (AP handoff simulated,
+     deep block under traps, spin2 entered with firmware's own d600=-1 stamp,
+     vector[9] dispatched = simulated press, firmware's own resume path runs,
+     exit_reg captured). Emulator fidelity scaffolding documented in §17 (logger
+     skip, timer auto-advance, DDR PHY state machine, ready-bit pins; Thumb-bit
+     preservation on PC writes from hooks — the class of emulator bug that briefly
+     faked a "clobbered r5" firmware mystery).
+   - BUG 1: seqemu guard `cmp r0,#0` — spin2-armed state is d600=-1 (literal-resolved
+     0x10003e1e str), old handler could never ack → fixed `adds r0,#1`.
+     BUG 2: full cave wrote gpio regs before REG_FN which clears PIN_SEL0=0 itself
+     → re-arm clobbered → registration moved first. SIDE FINDING: BL30 clears the
+     mainline ch1←GPIOAO_7 PIN_SEL mux at EVERY suspend entry — concrete mechanism
+     behind arm0 DARK; press-round peek of 0xc1109884 predicts 0x73a→0x0 live.
+   - VERDICT after fixes: ALL PASS on all 3 blobs; emulated press → exit_reg
+     [0x0, 0x20000000] → nibble 2 REMOTE → gxl-ao-wake resume-half (0x44 mask)
+     would synthesize KEY_POWER. Chain proven in emulation.
+   - PIPELINE: repack scripted as `scripts/bl30-repack.sh` (5 gates incl. boot0
+     payload byte-cmp + bl30 decrypt round-trip); factory FIP entries preserved at
+     ~/re-blobs/gxl-bl30/factory-entries (scratch was 24h-prunable). Rebuilt:
+     full 79199f66, seqemu 929ee92a (nvic9 341f0232 unchanged); boot0-button-{nvic9,
+     full,seqemu} = 18f4d65f/548edb86/650a6b33; MD5SUMS refreshed; STALE pre-fix
+     artifacts deleted (6ddf56c3 boot0 = DEAD). NO board write — still NEW SCOPE
+     awaiting user.
+   NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first
+   (now with a mechanistic DARK prediction + live-checkable PIN_SEL0 peek);
+   .197 power cycle → stage-1 rerun w/ uart-stamp.py.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)

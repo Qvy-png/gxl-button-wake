@@ -706,3 +706,58 @@ would fire in ~15 ms and invalidate every round (board wakes before the press). 
 M4 (8 Hz) V=480 = 60 s ✓. The V=1024 rung settles which model holds; if M2, press
 rounds must run WITHOUT an RTC backstop (user present, adapter in hand — acceptable
 for a user-present session).
+
+## §17 — 2026-12-13 11:2x: FUNCTIONAL EMULATION of the patch blobs (Unicorn) — TWO REAL BUGS CAUGHT
+
+Static verification (--verify, disasm-match) proves the bytes are what we intended to
+write. `scripts/bl30-emu.py` (NEW, Unicorn Cortex-M3 emulation of the fleet blob with
+MMIO traps) proves the bytes DO what we intended. Three tests: A = entry cave executed
+from REG_CALLSITE (asserts ISER0/ICPR0 bit9 + gpio writes land), B = seqemu handler-cave
+guard semantics across d600 ∈ {-1, 1, 0}, C = END-TO-END patched suspend fn: spin1 broken
+by simulated AP handoff, deep block under MMIO traps, spin2 entered with the firmware's
+own d600=-1 stamp observed, IRQ9 dispatched via the vector table (simulated press),
+firmware's own resume path runs to completion, exit_reg write sequence captured.
+
+**BUG 1 (caught by B+C): seqemu guard value was wrong.** The suspend fn stamps
+d600 = 0xffffffff at 0x10003e1e (mov.w r3,#-1; str r3,[r5], r5=&d600 — literal-resolved)
+BEFORE spin2 (spin2 = ldr/cmp #1/bne @0x10003e24), NOT 0 as §14 assumed. The original
+`cmp r0,#0` guard could never pass in the spin2 window — emulated press was a silent
+no-op. FIX: `adds r0,#1` (Z iff r0==-1). Early-press race (d600==0 window: REG call +
+deep block, ~ms) still no-ops by design — press lost, no stale ack.
+
+**BUG 2 (caught by A): full-mode cave wrote gpio regs BEFORE calling REG_FN — and
+REG_FN itself writes PIN_SEL0=0** (emulated write trace: EDGE_POL 0x20002, PIN_SEL0 0x73a,
+FILTER 0x70, then PIN_SEL0 0x0 from inside REG_FN with the all-zero descriptor). The
+re-arm was silently clobbered. FIX: registration call moved first, gpio writes after.
+
+**NEW PRESS-ROUND-RELEVANT FACT:** that PIN_SEL0 clear is BL30's own suspend-entry
+behavior — on real hardware the mainline ch1 mux (PIN_SEL0=0x73a, ch1←GPIOAO_7) is
+DESTROYED at every suspend entry (descriptor is always zero, §10). ch1 then samples
+input 0 (constant) → no edge → no IRQ9. This is a concrete mechanism behind the
+arm0 DARK prediction (beyond "slots have no consumer"), and exp-ab.sh's PRE/POST peek
+of 0xc1109884 can confirm it live (expect 0x73a → 0x0). The seqemu/full entry cave
+re-writes PIN_SEL0 AFTER REG_FN — the fix is order-critical, now proven.
+
+**TEST C VERDICT (fixed seqemu blob): PASS end-to-end.** press at spin2 → d600 -1→1,
+d604=2 → firmware resume path runs (DDR exit, cluster on, HHI restore under emulated
+status bits) → exit_reg writes [0x0 (clear), 0x20000000] → **resume nibble 2 = REMOTE**.
+Combined with gxl-ao-wake's resume-half (nibble 2 ∈ default wake-nibbles 0x44 →
+KEY_POWER synthesis), the full button-wake chain of the BL30-patch path is now proven
+in emulation; only on-hardware timing/robustness remains untested.
+
+Emulator fidelity notes (all fixed in-script): logger 0x100040ac skipped (uninitialized
+log queue); CBUS timer counter reads auto-advance 1 ms/read (delay loops); DDR PHY
+state 0xc8839120 modeled as a transition machine driven by 0xc8839004 requests
+(1→5 self-refresh entry, 4/2→3 power-up steps, resume 1→1); HHI/DDR ready bits
+0xc883c280/0xc8837018/0xc8836034 pinned to success values. Writing PC from a hook MUST
+keep the Thumb bit (`|1`) — dropping it silently switches Unicorn to ARM decode and
+swallows every other 16-bit instruction (cost a debug cycle; emulator bug, not firmware).
+
+**REBUILT + REPROVEN ARTIFACTS** (all gates green: patcher --verify, emulator ALL PASS,
+bl30-repack.sh 5-gate pipeline): bl30-fleet-full.bin 79199f66, bl30-fleet-seqemu.bin
+929ee92a (nvic9 unchanged 341f0232 — its cave never touched gpio regs),
+boot0-button-{nvic9,full,seqemu}.bin = 18f4d65f / 548edb86 / 650a6b33. Stale pre-fix
+.enc/fip/boot0 artifacts DELETED from ~/re-blobs/gxl-bl30 (old boot0-button-seqemu
+6ddf56c3 is DEAD — never flash it). NEW tracked tooling: scripts/bl30-emu.py,
+scripts/bl30-repack.sh; factory FIP entries preserved at ~/re-blobs/gxl-bl30/factory-entries.
+Still NEW SCOPE awaiting user — no board write.

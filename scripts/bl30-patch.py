@@ -27,7 +27,8 @@
 #                   only cleared AFTER spin2, so an IRQ9 during spin2 stores its
 #                   slot and returns; the spin never breaks. Kept as tooling proof.
 #   seqemu        — full entry cave + IRQ9 vector redirect to a handler cave that
-#                   emulates the AO wake sequencer: if d600==0 (spin2 active) write
+#                   emulates the AO wake sequencer: if d600==-1 (spin2-armed stamp,
+#                   literal-resolved §17) write
 #                   d604=2 (REMOTE) + d600=1, which breaks spin2 and lets the
 #                   firmware's OWN resume path restore DDR/clocks/RAM-PD/cluster
 #                   (docs §14). The corrected IF-DARK form.
@@ -116,18 +117,24 @@ def ldr_sp(rt): return struct.pack("<H", 0x9800 | rt)                  # verifie
 def ldr_rr(rt, rn): return struct.pack("<H", 0x6800 | (rn << 3) | rt)  # verified ldr r5,[r4]=0x6825
 def str_rr(rt, rn): return struct.pack("<H", 0x6000 | (rn << 3) | rt)  # verified str r1,[r4]=0x6021
 def cmp_r0(imm):    return struct.pack("<H", 0x2800 | imm)             # cmp r0,#imm8 (NVIC_EN prologue 0x2800)
+def adds_r0_1():    return struct.pack("<H", 0x3001)                   # adds r0,#1: Z set iff r0==-1
 def bne(off_bytes):  # T1 BNE: cond=0001 -> 0xD100 base; signed imm8, byte offset rel. pc+4
     assert off_bytes % 2 == 0 and -256 <= off_bytes <= 254
     return struct.pack("<H", 0xD100 | ((off_bytes // 2) & 0xFF))
 
 
 def build_cave2(cave2):
-    """seqemu IRQ9 handler: guard d600==0 (spin2 armed) then write d604=REMOTE,
+    """seqemu IRQ9 handler: guard d600==-1 (spin2 armed) then write d604=REMOTE,
     d600=1 -> breaks spin2; firmware's own resume path does the restore.
-    The d600==0 guard also closes the early-press race (press during the deep
-    block, before the suspend fn stamps d600=0): handler no-ops, press is lost
-    but no stale ack clobbers the handshake."""
-    head = push(0) + ldr_lit(2, 0) + ldr_rr(0, 2) + cmp_r0(0)
+    GUARD VALUE CORRECTED 2026-12-13 (docs §17, Unicorn-emulator-caught): the
+    suspend fn stamps d600 = 0xffffffff (0x10003e1e str r3,[r5] after mov.w r3,#-1)
+    before entering spin2 (spin2 = ldr/cmp #1/bne @0x10003e24), NOT 0 — the
+    original d600==0 guard could never pass in the spin2 window (emulated: press
+    during spin2 was a silent no-op). adds r0,#1 sets Z iff r0==-1.
+    The guard still closes the early-press race: a press before the -1 stamp
+    (d600==0 window: REG call + deep block) no-ops; the press is lost but no
+    stale ack clobbers the handshake (residual race documented, deep block ~ms)."""
+    head = push(0) + ldr_lit(2, 0) + ldr_rr(0, 2) + adds_r0_1()
     body = (movs(0, METHOD_REMOTE) + ldr_lit(1, 0) + str_rr(0, 1)
             + movs(0, 1) + str_rr(0, 2))
     tail = pop(0)  # pop {pc}: EXC_RETURN popped into PC = exception return
@@ -168,21 +175,25 @@ def build_cave(mode):
         code += pop(0x01)                        # {r0, pc}
         return code
     elif mode == "full":
+        # ORDER CORRECTED 2026-12-13 (docs §17, Unicorn-emulator-caught): REG_FN
+        # itself writes PIN_SEL0=0 during suspend entry (observed in the emulated
+        # write trace), so the gpio_intc re-arm writes MUST come AFTER the
+        # registration call — the original before-REG order was silently clobbered.
         # direct final-value writes (no RMW: other channels unused, live baselines known):
         # 3x (ldr r4,=reg; ldr r1,=val; str r1,[r4])
         seq = [(EDGE_POL, EDGE_POL_VAL), (PIN_SEL0, PIN_SEL0_FULL), (PIN_FILTER, PIN_FILTER_VAL)]
         head = push(0x31)                        # {r0, r4, r5, lr}
+        pre = ldr_sp(0)                          # r0 = descriptor (pushed)
+        mid = bl_encode(CAVE + len(head + pre), REG_FN)
         body = b""
         for _ in seq:
             body += ldr_lit(4, 0) + ldr_lit(1, 0) + str_rr(1, 4)
-        body += ldr_sp(0)                        # r0 = descriptor (pushed)
-        tail = bl_encode(CAVE + len(head + body), REG_FN)
+        tail = movs(0, IRQ9)
+        tail += bl_encode(CAVE + len(head + pre + mid + body) + len(tail), NVIC_CLR)
         tail += movs(0, IRQ9)
-        tail += bl_encode(CAVE + len(head + body) + len(tail), NVIC_CLR)
-        tail += movs(0, IRQ9)
-        tail += bl_encode(CAVE + len(head + body) + len(tail), NVIC_EN)
+        tail += bl_encode(CAVE + len(head + pre + mid + body) + len(tail), NVIC_EN)
         tail += pop(0x31)                        # {r0, r4, r5, pc}
-        code = head + body + tail
+        code = head + pre + mid + body + tail
         # literal pool (word-aligned; code length is even — pad if needed)
         while (CAVE + len(code)) & 3:
             code += b"\x00\x00"
@@ -191,7 +202,7 @@ def build_cave(mode):
         # fix ldr literals: per block: +0 (r4), +2 (r1) — offsets in BYTES
         sites = []
         for i in range(len(seq)):
-            base_off = len(head) + i * 6         # 6 bytes (3 halfwords) per block
+            base_off = len(head + pre + mid) + i * 6   # 6 bytes (3 halfwords) per block
             sites.append((base_off + 0, 4))      # (byte offset, rd)
             sites.append((base_off + 2, 1))
         code = bytearray(code)
