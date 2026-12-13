@@ -57,6 +57,21 @@ User order 2026-12-12: ALL fleet effort on this matter. No IR wake wanted (butto
 - /proc/device-tree restricted on these boxes; use /sys/firmware/devicetree/base
 - uart.py cmd mangles >15 chars → use paced_cmd.py; captures need python3 -u
 
+## CURRENT BLOCKER (revised 2026-12-13 09:3x): boards unchanged (.136/.197 DARK —
+   .197 UART echo-dead re-probed, no power cycle; .104/.178 UP old-vrtc-ko-live
+   suspend-refused) — critical path unchanged: .136 return → V=1024 rung → press
+   rounds. **§13 PATCH TARGET KILLED + REPLACED (this tick, docs §14): 0xc81000f8 =
+   AO_RTI_PWR_SYS_CPU_MEM_PD1 (S905X datasheet §III.17.5: cpu0_mem_pd[3:0]+
+   cssys_mem_pd[4]) — BL30 deep block's |=0x1f is A53 RAM POWER-DOWN, not
+   wake-enable; the IF-DARK "gpio bit in 0xf8" sweep is MOOT (also fixed §1 f4/f8
+   "aoclock" + §13 "f4 bits[18:23] clear" mislabels). spin2 proven pure busy loop;
+   IRQ epilogue unwind gated on working+4==0 (cleared only AFTER spin2) ⇒ NVIC9-
+   alone-insufficient CONFIRMED statically. NEW corrected IF-DARK form implemented:
+   bl30-patch.py --mode seqemu (full entry cave + vector[9] redirect to a cave that
+   writes d604=2/d600=1 under a d600==0 guard — breaks spin2 via the firmware's own
+   resume path); capstone self-test caught+fixed a BNE encoding bug; blob md5
+   5487f75d, gxlimg round-trip byte-exact, boot0-button-seqemu.bin ready (dbc2aba7).
+   Still NEW SCOPE awaiting user; press round arm0 stays first gate.**
 ## CURRENT BLOCKER (revised 2026-12-13 09:0x): boards unchanged (.136/.197 DARK,
    .104/.178 UP old-vrtc-ko-live suspend-refused) — critical path unchanged:
    .136 return → V=1024 rung → press rounds. **SUSPEND-FN FULL DECODE + HANDSHAKE
@@ -1515,6 +1530,41 @@ stage-1 rerun w/ uart-stamp.py.
   (0xc1109940 PRE/POST diff = hard-wired-line arbiter); .197 power cycle →
   stage-1 rerun w/ uart-stamp.py; user decision on BL30-patch scope (now with
   the 0xc81000f8 correction) if press round DARK.
+
+## TICK 2026-12-13 09:1x→09:3x (.104/.178 UP old-vrtc-ko suspend-refused, .136/.197
+   dark — ping sweep + .197 UART echo-dead, no power cycle): board-independent —
+   **§14 DELIVERED: the §13 IF-DARK patch target was a MISLABELED REGISTER — killed
+   with datasheet evidence and replaced with a statically-verified seqemu patch mode.**
+   - S905X (GXBB) datasheet §III.17.5 fetched (public Stanford mirror; S805/Meson8
+     datasheet corroborates the offset): 0xc81000f8 = AO_RTI_PWR_SYS_CPU_MEM_PD1 =
+     cpu0_mem_pd[3:0] + cssys_mem_pd[4]; 0xc81000f4 = MEM_PD0 (l2_mem_pd[17:0] etc).
+     Fleet-blob lit-scan: the {e0,e4,f4,f8} quad appears in exactly two regions —
+     deep block 0x3938 (SET: RAM power-down) and resume block 0x38c8 (CLEAR: power-up);
+     immediates match datasheet field widths bit-exact (|=0x1f = 4+1 bits; mvn pair
+     = 18 bits). BL30's |=0x1f is the A53 cluster RAM power-down, NOT wake-enable ⇒
+     the "arm gpio bit in 0xc81000f8" sweep is MOOT. Two more doc corrections folded:
+     §1 "AO clock GEN block" (mainline aoclkc = sysctrl_AO@0xc8100000, offsets
+     0x0c..0x98 — PWR_SYS block unclaimed by any mainline driver) and §13 "f4
+     bits[18:23] clear" (actually bits[17:0] SET).
+   - spin2 @0x3e24 decoded: pure busy loop (ldr/cmp/bne, no WFI) — M3 services IRQs
+     during suspend; but the IRQ epilogue unwind gate (working+4==0) is cleared only
+     AFTER spin2 (0x3e4a) ⇒ IRQ9 during spin2 cannot break the spin — §13's
+     NVIC9-insufficiency CONFIRMED statically. Full vector table mapped (IRQ n @
+     0x40+4n absolute ptrs; earlier garbage reading was my BASE-relative parse bug):
+     IRQ8..11 stubs at 0x37d4/0x37f0/0x380c/0x3828, all prologue→store→epilogue.
+   - NEW IF-DARK design (the post-spin2 resume path does the FULL restore itself ⇒
+     the patch can emulate the sequencer): `bl30-patch.py --mode seqemu` = full entry
+     cave + vector[9] redirect to a 32-B cave writing d604=2/d600=1 under a d600==0
+     guard (closes the early-press race). Encoders capstone-self-tested (self-test
+     caught BNE base bug 0xD900→0xD100 before any blob was trusted). Blob built
+     (md5 5487f75d), gxlimg encrypt→FIP→re-extract→decrypt round-trip byte-EXACT,
+     untouched entries byte-identical vs factory, boot0-button-seqemu.bin ready
+     (dbc2aba7, @AML verified) — ~/re-blobs/gxl-bl30, MD5SUMS refreshed. NO board
+     write: BL30 patch remains NEW SCOPE awaiting user; press round arm0 first gate.
+   NEXT: unchanged — .136 power cycle → V=1024 rung → press-battery arm0-first
+   (0xc1109940 PRE/POST diff = hard-wired-line arbiter); .197 power cycle →
+   stage-1 rerun w/ uart-stamp.py; user decision on BL30-patch scope — IF DARK,
+   seqemu (docs §14c) is now the ready candidate, NOT the dead 0xf8 sweep.
 
 ## Phase 1 experiment queue (run in order on first live bench board, aml-2 preferred)
 1. EXP-A (zero code): suspend → jumper GPIOAO_7→GND → wake? (BL30 watches AO GPIO unconditionally?)

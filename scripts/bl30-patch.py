@@ -15,13 +15,24 @@
 # re-arms gpio_intc ch1 (EDGE_POL/PIN_SEL/FILTER) with the mainline-proven values,
 # for the case the press round proves CBUS loses power across suspend.
 #
+# MODES:
+#   nvic9 / full  — entry-cave only. Per §13/§14: INSUFFICIENT alone — spin2 is a
+#                   busy loop and the IRQ epilogue's unwind gate (working+4==0) is
+#                   only cleared AFTER spin2, so an IRQ9 during spin2 stores its
+#                   slot and returns; the spin never breaks. Kept as tooling proof.
+#   seqemu        — full entry cave + IRQ9 vector redirect to a handler cave that
+#                   emulates the AO wake sequencer: if d600==0 (spin2 active) write
+#                   d604=2 (REMOTE) + d600=1, which breaks spin2 and lets the
+#                   firmware's OWN resume path restore DDR/clocks/RAM-PD/cluster
+#                   (docs §14). The corrected IF-DARK form.
+#
 # Anchors default to the FLEET blob gxl_v1.1.3103-923400455-dirty (bl30.enc from
 # the factory backup_boot0.bin, decrypted: gxlimg -t bl3x -e boot0 dir; then
 # gxlimg -t bl30 -d dir/bl30.enc out.bin). NOT the LibreELEC p212 blob
 # (gxl_v1.1.3221) the original §5-§10 RE was done against — see docs §12.
 #
-# Usage: bl30-patch.py <in bl30.bin> <out bl30.bin> [--mode nvic9|full]
-#        bl30-patch.py --verify <in.bin> <patched.bin> [--mode nvic9|full]
+# Usage: bl30-patch.py <in bl30.bin> <out bl30.bin> [--mode nvic9|full|seqemu]
+#        bl30-patch.py --verify <in.bin> <patched.bin> [--mode nvic9|full|seqemu]
 import sys, struct
 
 BASE = 0x10000000
@@ -33,6 +44,13 @@ REG_FN       = 0x10003cf4   # registration: copies descriptor, per-entry arm loo
 NVIC_EN      = 0x100006c0   # NVIC_EnableIRQ (AO M3 ISER base literal 0x380038a0)
 IRQ9         = 9
 CAVE         = 0x10005d60   # start of 5624-byte zero pad (after build-id string)
+# seqemu anchors (docs §14): vector table at 0x10000000, IRQ n @ 0x40+4n (absolute
+# thumb ptrs; proven: IRQ42 slot 0xe8 -> WIFI stub). IRQ9 currently -> stub 0x37f0.
+IRQ9_VECTOR_OFF = 0x40 + 4 * 9          # file offset 0x64
+IRQ9_STUB_EXPECT = 0x100037f1           # original vector value (sanity gate)
+D600 = 0x1000d600                       # wake-handshake flag: 0=spin2 armed, 1=wake ack
+D604 = 0x1000d604                       # wake method field (exit_reg nibble source)
+METHOD_REMOTE = 2                       # pm.h REMOTE = gpio_intc ch1 = GPIOAO_7 button
 # full-mode direct re-arm values (mainline-proven live baselines, docs §11):
 EDGE_POL     = 0xc1109880   # ch1: BIT(1)|BIT(17) = edge + falling
 EDGE_POL_VAL = 0x00020002
@@ -90,6 +108,45 @@ def ldr_lit(rd, n): return struct.pack("<H", 0x4800 | (rd << 8) | n)  # [pc, #4n
 def ldr_sp(rt): return struct.pack("<H", 0x9800 | rt)                  # verified 0x9800
 def ldr_rr(rt, rn): return struct.pack("<H", 0x6800 | (rn << 3) | rt)  # verified ldr r5,[r4]=0x6825
 def str_rr(rt, rn): return struct.pack("<H", 0x6000 | (rn << 3) | rt)  # verified str r1,[r4]=0x6021
+def cmp_r0(imm):    return struct.pack("<H", 0x2800 | imm)             # cmp r0,#imm8 (NVIC_EN prologue 0x2800)
+def bne(off_bytes):  # T1 BNE: cond=0001 -> 0xD100 base; signed imm8, byte offset rel. pc+4
+    assert off_bytes % 2 == 0 and -256 <= off_bytes <= 254
+    return struct.pack("<H", 0xD100 | ((off_bytes // 2) & 0xFF))
+
+
+def build_cave2(cave2):
+    """seqemu IRQ9 handler: guard d600==0 (spin2 armed) then write d604=REMOTE,
+    d600=1 -> breaks spin2; firmware's own resume path does the restore.
+    The d600==0 guard also closes the early-press race (press during the deep
+    block, before the suspend fn stamps d600=0): handler no-ops, press is lost
+    but no stale ack clobbers the handshake."""
+    head = push(0) + ldr_lit(2, 0) + ldr_rr(0, 2) + cmp_r0(0)
+    body = (movs(0, METHOD_REMOTE) + ldr_lit(1, 0) + str_rr(0, 1)
+            + movs(0, 1) + str_rr(0, 2))
+    tail = pop(0)  # pop {pc}: EXC_RETURN popped into PC = exception return
+    code = head + bne(0) + body + tail  # bne placeholder, patched below
+    bne_off = len(head)
+    pop_off = len(code) - 2
+    code = bytearray(head + bne(pop_off - (bne_off + 4)) + body + tail)
+    while (cave2 + len(code)) & 3:
+        code += b"\x00\x00"
+    pool_start = cave2 + len(code)
+    code += struct.pack("<II", D604, D600)
+    # fix the two ldr-literal sites (Align4(pc+4) rule, same as full mode)
+    for off_b, rd, target in ((2, 2, pool_start + 4),        # r2 = &D600
+                              (len(head) + 4, 1, pool_start)):  # r1 = &D604
+        n = (target - ((cave2 + off_b + 4) & ~3)) // 4
+        assert 0 <= n <= 0xFF
+        struct.pack_into("<H", code, off_b, 0x4800 | (rd << 8) | n)
+    return bytes(code)
+
+
+def seqemu_layout():
+    cave_code = build_cave("full")
+    while (CAVE + len(cave_code)) & 3:
+        cave_code += b"\x00\x00"
+    cave2 = CAVE + len(cave_code)
+    return cave_code, cave2, build_cave2(cave2)
 
 
 def build_cave(mode):
@@ -147,13 +204,45 @@ def patch(data, mode):
                          f"0x{REG_FN:x} — wrong blob generation? re-anchor (docs §12)")
     if struct.unpack("<H", bytes(data[o(NVIC_EN):o(NVIC_EN) + 2]))[0] != 0x2800:
         raise SystemExit(f"FATAL: 0x{NVIC_EN:x} prologue != cmp r0,#0 — anchor drift")
+    if mode == "seqemu":
+        code, cave2, code2 = seqemu_layout()
+        vec = struct.unpack_from("<I", data, IRQ9_VECTOR_OFF)[0]
+        if vec != IRQ9_STUB_EXPECT:
+            raise SystemExit(f"FATAL: IRQ9 vector 0x{vec:x} != expected stub "
+                             f"0x{IRQ9_STUB_EXPECT:x} — wrong blob generation?")
+        run = bytes(data[o(CAVE): o(CAVE) + len(code) + len(code2)])
+        if run.strip(b"\x00"):
+            raise SystemExit(f"FATAL: cave region @0x{CAVE:x} not free for "
+                             f"{len(code) + len(code2)} bytes")
+        data[o(CAVE): o(CAVE) + len(code)] = code
+        data[o(cave2): o(cave2) + len(code2)] = code2
+        struct.pack_into("<I", data, IRQ9_VECTOR_OFF, cave2 | 1)
+        data[o(REG_CALLSITE): o(REG_CALLSITE) + 4] = bl_encode(REG_CALLSITE, CAVE)
+        return bytes(data), len(code) + len(code2), cave2
     code = build_cave(mode)
     run = bytes(data[o(CAVE): o(CAVE) + len(code)])
     if run.strip(b"\x00"):
         raise SystemExit(f"FATAL: cave @0x{CAVE:x} not free for {len(code)} bytes")
     data[o(CAVE): o(CAVE) + len(code)] = code
     data[o(REG_CALLSITE): o(REG_CALLSITE) + 4] = bl_encode(REG_CALLSITE, CAVE)
-    return bytes(data), len(code)
+    return bytes(data), len(code), None
+
+
+def verify_bytes(data, mode):
+    raw = data[o(REG_CALLSITE):o(REG_CALLSITE) + 4]
+    tgt = bl_decode(REG_CALLSITE, raw)
+    if mode == "seqemu":
+        code, cave2, code2 = seqemu_layout()
+        ok = (data[o(CAVE):o(CAVE) + len(code)] == code
+              and data[o(cave2):o(cave2) + len(code2)] == code2
+              and struct.unpack_from("<I", data, IRQ9_VECTOR_OFF)[0] == (cave2 | 1))
+        print(f"callsite -> {hex(tgt)} (expect cave {hex(CAVE)}); cave {len(code)}B + "
+              f"handler cave @0x{cave2:x} {len(code2)}B + vector redirect: match: {ok}")
+        return tgt == CAVE and ok
+    code = build_cave(mode)
+    ok = data[o(CAVE):o(CAVE) + len(code)] == code
+    print(f"callsite -> {hex(tgt)} (expect cave {hex(CAVE)}); cave bytes match: {ok}")
+    return tgt == CAVE and ok
 
 
 def main():
@@ -171,17 +260,13 @@ def main():
     fin, fout = args
     data = open(fin, "rb").read()
     if verify:
-        raw = data[o(REG_CALLSITE):o(REG_CALLSITE) + 4]
-        tgt = bl_decode(REG_CALLSITE, raw)
-        code = build_cave(mode)
-        ok = data[o(CAVE):o(CAVE) + len(code)] == code
-        print(f"callsite -> {hex(tgt)} (expect cave {hex(CAVE)}); cave bytes match: {ok}")
-        sys.exit(0 if (tgt == CAVE and ok) else 1)
-    out, n = patch(data, mode)
+        sys.exit(0 if verify_bytes(data, mode) else 1)
+    out, n, cave2 = patch(data, mode)
     assert len(out) == len(data), "size must not change"
     open(fout, "wb").write(out)
+    extra = f", IRQ9 vector -> 0x{cave2:x}" if cave2 else ""
     print(f"patched {fin} -> {fout}: mode={mode}, cave {n}B @0x{CAVE:x}, "
-          f"callsite 0x{REG_CALLSITE:x} -> bl 0x{CAVE:x}")
+          f"callsite 0x{REG_CALLSITE:x} -> bl 0x{CAVE:x}{extra}")
 
 
 if __name__ == "__main__":

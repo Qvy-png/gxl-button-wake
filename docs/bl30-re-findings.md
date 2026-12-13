@@ -465,6 +465,9 @@ DEEP BLOCK: 0x370c(0): CBUS 0xc883c174 &= ~0x300 (A53 reset hold); 0x3938:
 0xc883c19c=0, 0xc81000e4 &= ~2, 0xc1104484 clk mask, 0xc81000e0 |= 0x10,
 0xc81000f4 bits[18:23] clear, **0xc81000f8 |= 0x1f (AO wake-source ENABLE, 5 bits —
 undocumented anywhere: THE patch target for a GPIO wake, see correction below)**;
+[§14 CORRECTION: both f4/f8 claims WRONG — datasheet-identified as A53 RAM
+power-down (f4 |= l2_mem_pd[17:0] via mvn pair, f8 |= 0x1f = cpu0_mem_pd[3:0]+
+cssys_mem_pd); NOT wake-enable, NOT the patch target. See §14.]
 0x2e38 -> 0x320c DDR self-refresh entry (WFE @0x355a inside DDR-PHY seq);
 0x3a80(0): save SMPCTRL 0xc883c040..4c -> working+0xd8, clear bit30 = cluster down.
 RESUME HANDSHAKE: d400=1 ("suspended"), d404=arg, d600=-1, chan-7 op,
@@ -535,3 +538,66 @@ proof only until the press round verdict.
 
 Tool fixes this tick: bl30-callers.py took the p212 blob path as argv[1] by hardcode
 — now `<blob|p212> <hexaddr>` (same wrong-blob-silent class as §12).
+
+## §14 0xc81000f8 IDENTIFIED: A53 RAM POWER-DOWN, NOT WAKE-ENABLE (2026-12-13 09:1x tick)
+
+**Evidence: S905X (GXBB) datasheet Rev 0.2, §III.17.5 "Power/Isolation/Memory Power
+Down Register Summary"** (public mirror scs.stanford.edu/~zyedidia/docs/amlogic/s905x.pdf,
+pp. 46+49; vendor-proprietary, not committed). Meson8 S805 datasheet (dn.odroid.com)
+shows the same 0xc81000f8 in its RAM-Power-Down section — offset stable across gens.
+
+| reg | datasheet name | fields |
+|---|---|---|
+| 0xc81000e0 | AO_RTI_PWR_SYS_CPU_CNTL0 (A53 Isolation) | cpu[3:0] clamp, a53mp_isolate_n[4], CTRL_MODE[23:16] |
+| 0xc81000e4 | AO_RTI_PWR_SYS_CPU_CNTL1 (A53 Power) | cpuN_sleep pairs |
+| 0xc81000f4 | AO_RTI_PWR_SYS_CPU_MEM_PD0 | l2_mem_pd[17:0], cpu3[23:20], cpu2[27:24], cpu1[31:28] |
+| 0xc81000f8 | AO_RTI_PWR_SYS_CPU_MEM_PD1 | **cpu0_mem_pd[3:0], cssys_mem_pd[4]** (1 = powered down) |
+
+Fleet blob lit-scan: these four appear in EXACTLY two code regions — deep block 0x10003938
+(suspend side) and 0x100038c8 (resume side). Disasm: deep block does `f4 |= 0x3FFFF`
+(mvn pair = l2_mem_pd[17:0] SET), `f8 |= 0x1f` (cpu0 RAM + cssys SET), `e4 &= ~2`,
+`e0 |= 0x10`, CBUS clk mask — the standard A53 cluster RAM power-down; resume block
+clears f4[17:0]/f8[4:0] = power-up. Immediates match datasheet field widths bit-exact.
+
+**Corrections:** §13's "0xc81000f8 |= 0x1f = AO wake-source ENABLE / THE patch target"
+is DEAD — no gpio wake bit exists there, the IF-DARK bench sweep on 0xf8 is moot.
+§13's "f4 bits[18:23] clear" was also wrong (bits[17:0] SET). §1's "0xc81000e0/e4/f4/f8 =
+AO clock GEN block" mislabel: mainline gxbb-aoclk lives in sysctrl_AO@0xc8100000 with
+offsets 0x0c..0x98 only — no mainline driver claims the PWR_SYS block at all.
+
+## §14b spin2 interruptibility + full vector table (same tick)
+
+- spin2 @0x10003e24 is a pure busy loop (`ldr/cmp/bne`, no WFI/WFE) — the M3 services
+  NVIC IRQs during the suspend spin.
+- IRQ epilogue 0x10000b48: the unwind tail-jump (0x10000a18) is gated on `working+4==0`;
+  the suspend fn clears that only at 0x10003e4a, AFTER spin2 broke ⇒ an IRQ during spin2
+  stores its slot and returns normally — **§13's "NVIC9-enable alone insufficient"
+  verdict is now statically CONFIRMED, not just inferred.**
+- Full vector table mapped (IRQ n @ 0x40+4n, absolute Thumb ptrs; earlier "garbage"
+  reading was a BASE-relative parse bug): IRQ8→0x37d4, IRQ9→0x37f0, IRQ10→0x380c,
+  IRQ11→0x3828, IRQ42→0x3764, IRQ45→0x37b8, IRQ46→0x3780, IRQ47→0x379c. All stubs
+  share the shape `prologue(0x84c) → store(irq,method)(0x3734) → epilogue(0xb48)`.
+
+## §14c seqemu — the corrected IF-DARK patch (implemented + statically verified)
+
+Since the post-spin2 resume path performs the FULL restore itself (d604 read →
+0x383c re-arm → cluster up 0x3a80(1) → DDR exit 0x2e34 → A53 release 0x370c(1) →
+exit_reg stamp), the patch does not need the AO sequencer at all: **the IRQ9 handler
+can write the wake-ack itself.** `bl30-patch.py --mode seqemu`:
+1. entry cave = full mode (ch1 PIN_SEL/EDGE_POL/FILTER arm + registration + NVIC9 enable);
+2. vector[9] redirected to a 32-B handler cave: `if (*d600==0) { *d604=2 (REMOTE);
+   *d600=1; }` then exception-return (pop {pc} with EXC_RETURN). The d600==0 guard
+   closes the early-press race (press during deep block, before the suspend fn stamps
+   d600=0 at 0x10003e18): handler no-ops, press lost, no stale ack clobbers the handshake.
+
+Verification this tick: encoders capstone-self-tested (self-test caught a real bug:
+BNE T1 base is 0xD100 (cond=0001), first cut used 0xD900=LS — caught before any blob
+was trusted); blob built md5 5487f75d; gxlimg encrypt→FIP→re-extract→decrypt
+round-trip byte-EXACT, bl2/bl301/bl31/bl33 entries byte-identical vs factory;
+boot0-button-seqemu.bin ready (md5 dbc2aba7, @AML@0x210 verified). Artifacts in
+~/re-blobs/gxl-bl30 (not in git). STILL NEW SCOPE — no board write without user.
+
+Honest scope of seqemu: it converts "NVIC9 fires during spin2" into a wake. It does
+NOT answer whether the gpio_intc→AO NVIC9 wire is alive when CBUS is gated — same
+open hardware question the press round asks of the AO sequencer, different consumer.
+Press round arm0 (+ ir_arm awake-time arm) remains the first gate either way.
