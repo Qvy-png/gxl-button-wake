@@ -13,9 +13,9 @@
 #   5. boot0 @AML magic present at 0x210 (gxlimg pure-FIP -> dd bs=512 seek=1)
 set -euo pipefail
 IN="$1"; OUT="$2"
-GXLIMG=/home/qvy/build/cache/sources/gxlimg/gxlimg
-FAC=/home/qvy/re-blobs/gxl-bl30/factory-entries   # factory FIP entries (persistent copy)
-BOOT0=/home/qvy/build/cache/sources/amlogic-fip-blobs/q96x-rouge/backup_boot0.bin
+GXLIMG=~/build/cache/sources/gxlimg/gxlimg
+FAC=~/re-blobs/gxl-bl30/factory-entries   # factory FIP entries (persistent copy)
+BOOT0=~/build/cache/sources/amlogic-fip-blobs/q96x-board/backup_boot0.bin
 W=$(mktemp -d /tmp/bl30repack.XXXXXX); trap 'rm -rf "$W"' EXIT
 md5() { md5sum "$1" | cut -d' ' -f1; }
 

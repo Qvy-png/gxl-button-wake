@@ -13,7 +13,7 @@
 #
 # Each round = one suspend. The user shorts GPIOAO_7->GND (docs/button-test-guide.md)
 # AFTER the FROZEN prompt. Verdict key: exit nibble 2=REMOTE-wake, 6=POWER_KEY-wake,
-# 7=backstop/tick wake (round invalid — retry with bigger wait_s), 0=no wake rewrite.
+# 7=backstop/entry wake (round invalid — retry with bigger wait_s), 0=no wake rewrite.
 #
 # PREFLIGHT GATES (abort before wasting a press):
 #  - board pings, kernel 7.2.15-edge-meson64
@@ -22,7 +22,7 @@
 # The per-round vrtc TRUST GATE lives inside exp-ab.sh (register-level arm/clear
 # probe) — a board with old/stock vrtc live aborts there, before the freeze.
 #
-# SAFETY: rounds stay user-present until the V=1024 rung passes on .136 (T2
+# SAFETY: rounds stay user-present until the V=1024 rung passes on board-B (T2
 # "mid-range values never fire" is not yet excluded — a lost wake = power cycle).
 # If a round does not return within wait_s+240s the battery ABORTS (board likely
 # stuck in suspend — needs physical power cycle; do not re-run against it).
@@ -112,7 +112,7 @@ for m in $MODES; do
     case "$NIB" in
         2) say "ROUND $m: *** BUTTON WAKE via REMOTE channel (nibble 2) — H-IR CONFIRMED ***" ;;
         6) say "ROUND $m: *** BUTTON WAKE via POWER_KEY pad (nibble 6) ***" ;;
-        7) say "ROUND $m: backstop/tick wake (nibble 7) — press missed or rate >8Hz cut the window; retry bigger wait_s" ;;
+        7) say "ROUND $m: backstop/entry wake (nibble 7) — press missed or rate >8Hz cut the window; retry bigger wait_s" ;;
         *) say "ROUND $m: exit nibble '$NIB' — no wake-classification rewrite (see log)" ;;
     esac
     say "round $m complete — re-arm jumper press for the next prompt"

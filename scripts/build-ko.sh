@@ -1,10 +1,10 @@
 #!/bin/bash
-# Build gxl-wake-test.ko against the rouge 7.2 worktree (pattern from
+# Build gxl-wake-test.ko against the board 7.2 worktree (pattern from
 # gxl-wifi/scripts/build-ko.sh: LOCALVERSION must match the board kernel,
 # BTF section stripped, podman debian:trixie + cross gcc).
 # usage: build-ko.sh [module-name] [out-ko-path]   (module dir = src/<module-name>)
 set -e
-WT=/home/qvy/Downloads/aml-x96q-rouge-905l/cache/sources/linux-kernel-worktree/7.2__meson64__arm64
+WT=~/Downloads/aml-box-build/cache/sources/linux-kernel-worktree/7.2__meson64__arm64
 MOD=${1:-gxl-wake-test}
 SRC="$(cd "$(dirname "$0")/../src/$MOD" && pwd)"
 OUT=${2:-/tmp/$MOD.ko}

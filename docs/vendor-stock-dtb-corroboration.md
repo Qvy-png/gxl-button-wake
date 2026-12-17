@@ -1,7 +1,7 @@
 # Stock Android vendor DTBs — Phase-1 RE corroboration (2026-12-12)
 
-Source: `/home/qvy/Code/tvbox-extract/emmc_full_backup.img` (ampere A9 full eMMC dump —
-same gxlx2 p291/p295 board family as the fleet). Carved artifacts: `dt/vendor-stock/`.
+Source: `~/Code/tvbox-extract/emmc_full_backup.img` (ampere A9 full eMMC dump —
+same gxlx2 p291/board-D board family as the fleet). Carved artifacts: `dt/vendor-stock/`.
 
 ## Extraction recipe (corrects the dump-triage skill's "boot is encrypted" assumption)
 
@@ -23,7 +23,7 @@ Six DTBs, each 0xe800 bytes:
 | dtb_04 | gxlx2_p295_2g | — |
 | dtb_05 | gxlx2_p295_3g | — |
 
-p291↔p295 delta ≈ 650 diff lines (memory regions, CMA sizes); within-type delta 16–67 lines.
+p291↔board-D delta ≈ 650 diff lines (memory regions, CMA sizes); within-type delta 16–67 lines.
 Decompile needs `device-tree-compiler` (no host dtc; podman debian:trixie pattern).
 
 ## Corroborations of docs/phase1-ao-wake-re.md (each was previously inferred from public BSPs)
@@ -57,13 +57,13 @@ AUTO wake (resume nibble 7) or abort path. Correlation worth noting: our only PR
 alarms were ≤8 s; every >8 s attempt failed. If BL30 clamps/aborts the suspend around a
 6-ish-second window, the alarm-vs-window story gets sharper: EXP-E must read `exit_reg>>28`
 after EVERY rung and accept {3,7} as alarm-family; a rung that "wakes" with nibble 7 at
-~6 s regardless of alarm duration = E-GX6 confirmed. NOT yet evidence-grade (the aml-4 240 s
+~6 s regardless of alarm duration = E-GX6 confirmed. NOT yet evidence-grade (the board-D 240 s
 dark-at-+450 s observation does not fit a benign 6 s abort — unless the abort path itself
 hangs; dyn-debug + exit_reg reads will discriminate).
 
 ## What this does NOT change
 
-- EXP-A/B/C/F scripts and the board-return chain: unchanged (this tick only added prior
+- EXP-A/B/C/F scripts and the board-return chain: unchanged (this entry only added prior
   confidence + the EXP-E nibble rule restated).
 - Patch series 0001+0002: unchanged; the arm-time write remains the vendor-proven flow
   (docs/vendor-vrtc-alarm-re.md), now with the board's own DT as a third citation.

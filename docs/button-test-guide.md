@@ -34,7 +34,7 @@ backfeeding 3.3/5 V into the pin domain is the one way this test bites.**
 
 ## Session protocol (agent-coordinated)
 
-- You power-cycle the bench box (aml-2 .136 preferred, aml-1 .104 also fine).
+- You power-cycle the bench box (board-B board-B preferred, board-A board-A also fine).
 - Agent runs `scripts/first-boot.sh <ip> --deploy` and the prep battery, then
   pings you "SUSPEND IN 10s — jumper ready".
 - ~5 s after suspend entry you get "SUSPENDED — press now" (or press blind in

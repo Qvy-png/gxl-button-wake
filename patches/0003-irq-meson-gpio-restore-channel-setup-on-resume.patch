@@ -1,4 +1,4 @@
-From: qvy <delaguilarobin5@gmail.com>
+From: qvy <qvy@localhost>
 Subject: [PATCH] irqchip/meson-gpio: restore channel setup after suspend/resume
 
 The input-mux (PIN_SEL) and polarity (EDGE_POL) registers of the Amlogic
@@ -21,7 +21,7 @@ hwirq and re-apply the mux and trigger configuration of every allocated
 channel from a noirq system-sleep resume callback, which runs before
 any client device resumes.
 
-Signed-off-by: qvy <delaguilarobin5@gmail.com>
+Signed-off-by: qvy <qvy@localhost>
 ---
 --- a/drivers/irqchip/irq-meson-gpio.c
 +++ b/drivers/irqchip/irq-meson-gpio.c

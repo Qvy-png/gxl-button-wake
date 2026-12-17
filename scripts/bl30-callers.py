@@ -5,8 +5,8 @@
 import sys, types
 BL30 = sys.argv[1]
 if BL30 == "p212":
-    BL30 = "/home/qvy/build/cache/sources/amlogic-boot-fip/p212/bl30.bin"
-src = open("/home/qvy/Code/gxl-button-wake/scripts/bl30-dis.py").read()
+    BL30 = "~/build/cache/sources/amlogic-boot-fip/p212/bl30.bin"
+src = open("~/Code/gxl-button-wake/scripts/bl30-dis.py").read()
 src = src.split('if __name__ == "__main__":')[0]
 mod = types.ModuleType("b30")
 exec(compile(src, "b30", "exec"), mod.__dict__)

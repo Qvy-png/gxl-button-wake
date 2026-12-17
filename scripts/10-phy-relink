@@ -1,7 +1,7 @@
 #!/bin/bash
 # system-sleep hook: meson_gxl PHY stalls after deep resume (end0 reconfigures,
 # never re-links). Force a down/up cycle on resume so the box is reachable again.
-# Fleet-proven pattern (aml-3 deploy 2026-12-11); rebuilt 2026-12-12 as a tracked
+# Fleet-proven pattern (board-C deploy 2026-12-11); rebuilt 2026-12-12 as a tracked
 # artifact because the hook only existed on-board and boards go dark.
 [ "$1" = "post" ] || exit 0
 IF=end0

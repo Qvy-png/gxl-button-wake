@@ -1,4 +1,4 @@
-From: qvy <delaguilarobin5@gmail.com>
+From: qvy <qvy@localhost>
 Subject: [PATCH 2/2] rtc: meson-vrtc: program the hardware alarm at set_alarm time
 
 meson_vrtc_set_alarm() only stores the deadline in software; the AO
@@ -31,7 +31,7 @@ countdown at arm time removes that race; the refusal in patch 1 makes
 any residual expired-alarm case loud instead of silent.
 
 Fixes: 6ef35398e827 ("rtc: Add Amlogic Virtual Wake RTC")
-Signed-off-by: qvy <delaguilarobin5@gmail.com>
+Signed-off-by: qvy <qvy@localhost>
 ---
 --- a/drivers/rtc/rtc-meson-vrtc.c
 +++ b/drivers/rtc/rtc-meson-vrtc.c

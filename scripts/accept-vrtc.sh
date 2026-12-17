@@ -12,9 +12,9 @@
 #   the RTC core consumes an already-elapsed alarm AT SET TIME (wakealarm reads
 #   back empty, driver alarm_time cleared) — the suspend-time refusal guard
 #   `if (vrtc->alarm_time)` is then never reached and the test bricks even with
-#   the patch live (cost aml-3 a power cycle on 2026-12-12 20:17). A future
+#   the patch live (cost board-C a power cycle on 2026-12-12 20:17). A future
 #   alarm that elapses while armed survives (vrtc has no IRQ to consume it) =
-#   the exact field H1 scenario. VERIFIED on .136: elapsed-write -> readback [];
+#   the exact field H1 scenario. VERIFIED on board-B: elapsed-write -> readback [];
 #   rtcwake -s 3 -> readback stays set after 4s.
 #
 # GATES (all mandatory):
@@ -59,8 +59,8 @@ elif [ "$LIVE" != "MATCH" ]; then
     echo "REFUSED: live vrtc module is STOCK ($LIVE) despite patched disk — the initramfs copy wins at boot or no reboot happened. Redeploy with deploy-vrtc-patch.sh (regenerates initramfs+uInitrd) and reboot."
     exit 1
 fi
-if [ "$IP" != "192.168.1.197" ] && [ "${FORCE:-0}" != 1 ]; then
-    echo "REFUSED: $IP has no serial recovery path. Acceptance must first pass on aml-3 (.197),"
+if [ "$IP" != "board-C" ] && [ "${FORCE:-0}" != 1 ]; then
+    echo "REFUSED: $IP has no serial recovery path. Acceptance must first pass on board-C (board-C),"
     echo "or run with FORCE=1 only when the user is present and accepts a possible power cycle."
     exit 1
 fi

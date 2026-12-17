@@ -1,8 +1,8 @@
-# RTC alarm-wake flakiness — root-cause analysis (2026-12-12, board-independent tick)
+# RTC alarm-wake flakiness — root-cause analysis (2026-12-12, board-independent entry)
 
 The fleet's blocking mystery: RTC alarm wake is **intermittent** — it survived
-8 s alarms on aml-3 (2/2) but failed at 15 s (aml-3), 240 s (aml-4) and even
-8 s (aml-1, EXP-D 16:06). No board-side safety net exists (RuntimeWatchdog
+8 s alarms on board-C (2/2) but failed at 15 s (board-C), 240 s (board-D) and even
+8 s (board-A, EXP-D 16:06). No board-side safety net exists (RuntimeWatchdog
 dies across suspend — proven). This doc is the code-level RE; experiments
 that discriminate the hypotheses are EXP-E (existing) and EXP-F (new).
 
@@ -16,7 +16,7 @@ identical in three local trees incl. the fleet's base):
 - `meson_vrtc_alarm_irq_enable()` — only sets a software flag.
 - The **hardware write happens in `meson_vrtc_suspend()`**, registered via
   `SIMPLE_DEV_PM_OPS` — i.e. the **regular suspend phase** (dpm_suspend walk,
-  after userspace freeze, before noirq). CORRECTION 17:1x tick: earlier text
+  after userspace freeze, before noirq). CORRECTION 17:1x entry: earlier text
   said suspend_noirq; the callback is plain suspend. The elapsed-window
   argument is unchanged — the window is arming→vrtc-suspend-point, which
   still includes the freeze plus every device suspend ordered before rtc:
@@ -37,9 +37,9 @@ requested duration. `rtcwake -m no -s 8 && systemctl suspend` gives the
 system at most 8 s to freeze userspace + suspend all devices on a 1 GB box
 with zram; if entry takes ≥ 8 s, `alarm_secs <= 0`, the driver prints an
 error into a dmesg nobody will read until the power cycle, and suspends
-**with no wake source at all**. This exactly matches aml-1's EXP-D failure
+**with no wake source at all**. This exactly matches board-A's EXP-D failure
 (busy bench, ha-panel services just stopped, 1 GB RAM) and can match
-aml-3's 15 s failure. It does **not** explain aml-4's 240 s failure unless
+board-C's 15 s failure. It does **not** explain board-D's 240 s failure unless
 suspend entry took > 240 s (unlikely).
 
 Secondary variant (H4): `alarm_secs` is computed from CLOCK_REALTIME at
@@ -68,7 +68,7 @@ single countdown register** the kernel RTC alarm uses. The vendor Android
 flow writes it before suspend; the mainline flow writes it during device
 suspend. Whoever writes last before BL30 latches wins.
 
-## Fact 3 — fleet-kernel config facts (17:1x tick, verified in rouge 7.2 worktree)
+## Fact 3 — fleet-kernel config facts (17:1x entry, verified in board 7.2 worktree)
 
 - `CONFIG_RTC_DRV_MESON_VRTC=m` — the vrtc driver is a **module** on the
   fleet kernel. If it is not loaded at suspend time, there is NO alarm write
@@ -85,19 +85,19 @@ suspend. Whoever writes last before BL30 latches wins.
   the actual fleet worktree (7.2__meson64__arm64), not just 7.4-rc5.
 - Backstop upgrade path once EXP-F validates: exp-ab.sh's RTC backstop can
   move from "≤8 s rtcwake (elapsed-window exposed)" to "pre-write 60 s via
-  ko debug attr" — the pre-write removes the window that killed aml-1.
+  ko debug attr" — the pre-write removes the window that killed board-A.
 
 ### Consequence (Hypothesis H2 — BL30 interaction)
 If BL30's SYSTEM_SUSPEND handler reads/clears/reprograms 0xc81000a8 during
 suspend entry (after the kernel's suspend-phase write), the kernel's alarm is
 clobbered → wake never fires, at ANY duration. Intermittency would then be
 a race between the suspend write and BL30 entry. This is the only remaining
-candidate that explains aml-4's 240 s failure. Untestable without a board;
+candidate that explains board-D's 240 s failure. Untestable without a board;
 EXP-F discriminates it.
 
-### Hypothesis H3 — per-board VRTC tick gating
-The countdown needs the RTC tick to survive suspend on the standby rail.
-aml-3 woke 2/2 at 8 s but aml-1 failed at 8 s — could be per-board silicon/
+### Hypothesis H3 — per-board VRTC entry gating
+The countdown needs the RTC entry to survive suspend on the standby rail.
+board-C woke 2/2 at 8 s but board-A failed at 8 s — could be per-board silicon/
 strap variance rather than timing. Discriminated by EXP-F on multiple boards.
 
 ## Experiment queue update
@@ -115,7 +115,7 @@ systemctl suspend                           # wake at ~60 s?
 - Wakes at ~N s ⇒ H1/H4 confirmed (the write-at-suspend window is the bug);
   the pre-write recipe becomes our standard backstop for ALL suspend
   experiments (no elapsed-window: register armed before freeze starts).
-- Stays dark ⇒ H2/H3 confirmed (BL30 clobber or dead tick) — EXP-E's
+- Stays dark ⇒ H2/H3 confirmed (BL30 clobber or dead entry) — EXP-E's
   dynamic-debug readout then tells whether the kernel even wrote its value.
 Note: after a successful wake, `meson_vrtc_resume()` writes 0 to the
 register — readback after resume always shows 0; the wake timing IS the
@@ -132,14 +132,14 @@ passed" error in dmesg = H1).
 makes `meson_vrtc_suspend()` return `-EBUSY` when the alarm has already
 elapsed, converting the silent brick into a refused suspend. Upstreamable
 as-is (driver unchanged since the Fixes: commit; no Armbian patch touches
-it — verified against meson64-7.2 archive). Posting awaits user decision
+it — verified against meson64-7.2 archive). Posting awaits my decision
 (same policy as the GE2D/HDMI series).
 
 ## Doctrine until resolved
 
 - **No unattended suspend on any fleet board** (already ROADMAP doctrine —
   now with a mechanism: even the ≤8 s recipe can silently brick).
-- When user-present: run EXP-F first (single 60 s pre-write run on aml-3,
+- When user-present: run EXP-F first (single 60 s pre-write run on board-C,
   the only board with serial), then EXP-E ladder with dynamic-debug on.
 - If EXP-F validates, all future suspend tests use the pre-write backstop
   with generous N (60–120 s) instead of rtcwake — the elapsed-window
@@ -148,7 +148,7 @@ it — verified against meson64-7.2 archive). Posting awaits user decision
 
 ## 2026-12-13 01:4x — EXP-G Stage 2: pre-write LATCHES; rate is ~8 Hz, not 32.768 kHz (M4)
 
-Two prewrite runs on .136 (fixed ko 96027d8d live + HW-verified, wake-test ko live,
+Two prewrite runs on board-B (fixed ko 96027d8d live + HW-verified, wake-test ko live,
 wakealarm cleared so the driver skips its suspend write, ko `debug` attr writes V
 directly to 0xc81000a8):
 
@@ -157,12 +157,12 @@ directly to 0xc81000a8):
   (H2 "BL30 clobbers the reg at entry" is DEAD); (2) 1-Hz seconds theory DEAD at V=8
   (predicted ~9 s span); (3) M2 (32.768 kHz) predicted ~0.24 ms countdown => span
   should equal pure overhead (1.2-1.4 s seen in EXP-D) — 1.046 s is consistent but
-  so is a **~1.0 s real countdown** (8 Hz tick).
+  so is a **~1.0 s real countdown** (8 Hz entry).
 - **V=32768: DARK at +420 s.** M2 predicted a ~1.0 s countdown => ~2 s span — NOT
   observed => **M2 (32.768 kHz) is DEAD** (caveat: board dark, its exp-g.log unread;
   assumes suspend happened — readback gate + immediate-dark pattern say yes).
 
-**Model M4: countdown tick ~ 8 Hz (= 32.768 kHz / 4096).** Fits V=8 (1.0 s
+**Model M4: countdown entry ~ 8 Hz (= 32.768 kHz / 4096).** Fits V=8 (1.0 s
 countdown), fits V=32768 = 4096 s ~ 68 min. **Falsifiable prediction: .136
 self-wakes ~ 02:54-02:56 CET** (suspend start ~01:47 + 68 min) — check BEFORE any
 power cycle; if it returns then, M4 is confirmed with a live prediction.
@@ -171,36 +171,36 @@ Alternative: narrow countdown field (0x8000 overflows => latched 0 => never fire
 and V=4096 (M4: 512 s; 12-bit-field theory: dark).
 
 Reconciliation of historical data under M4: every "<=8 s alarm fires" was a ~1 s
-wake; the ">=15 s dead" cases were board-identity, not duration — .197 EXP-F 60 s
-UART-proved wake-then-resume-crash (01:3x tick), .178 240 s = 30 s wake on a
+wake; the ">=15 s dead" cases were board-identity, not duration — board-C EXP-F 60 s
+UART-proved wake-then-resume-crash (01:3x entry), board-D-wifi 240 s = 30 s wake on a
 WiFi-only board whose phy-relink hook covers end0 only (alive-but-deaf class).
 The EXP-D "2-15 ms freeze" figures CONTRADICT M4 (1 s countdown) — re-verify
-from .136/.104 persistent journals when the boards return before trusting them.
+from board-B/board-A persistent journals when the boards return before trusting them.
 
-Patch-series impact: **0003 candidate (secs->ticks x32768 conversion) is BLOCKED**
+Patch-series impact: **0003 candidate (secs->entries x32768 conversion) is BLOCKED**
 — wrong factor if M4 holds (x8). Rate must be pinned (V=1024 rung) before any
 conversion patch or the upstream cover letter may mention durations at all.
 EXP-A's 23:2x "no-alarm suspend stayed DARK => no unconditional AO-GPIO wake"
-conclusion is POISONED: .136 ran the old ko then (dead-code clear => stale
+conclusion is POISONED: board-B ran the old ko then (dead-code clear => stale
 alarm_time => suspend either refused via 0001 or re-armed a stale countdown) —
 EXP-A stays open and needs the user press round anyway.
 
 ## 2026-12-13 02:1x — FREEZE-DURATION RE-VERIFICATION (the open item above): CLOSED
 
 Raw evidence for the 23:2x "2-15 ms freeze" figures is UNRECOVERABLE: it lived
-only in live dmesg of .104's 22:31 boot — that boot's journald was still volatile
+only in live dmesg of board-A's 22:31 boot — that boot's journald was still volatile
 (persistence enabled 00:1x but the flush archived only what was in RAM at that
 moment; `journalctl -b -1` on the current board contains no PM lines from 23:2x),
 kern.log was truncated at the 00:48 rsyslog restart with no rotation archive, and
 the board-side /root/exp-d*.log hold only the 95-byte rtcwake banners.
 
 Adjudication therefore rests on the SURVIVING measurements, all entry->exit spans:
-- .104 EXP-D runs (read live at the 00:1x tick, before that boot was lost):
+- board-A EXP-D runs (read live at the 00:1x entry, before that boot was lost):
   1.2 s and 1.4 s for "8 s" alarms (stock driver wrote remaining ~6-8 as the
   countdown value).
-- .136 EXP-G V=8 prewrite (01:39 tick, fixed awk, kernel PM stamps): 1.046 s.
+- board-B EXP-G V=8 prewrite (01:39 entry, fixed awk, kernel PM stamps): 1.046 s.
 
-Under M4 (8 Hz tick): value 7-8 => 0.875-1.0 s freeze + ~0.05-0.4 s entry/exit
+Under M4 (8 Hz entry): value 7-8 => 0.875-1.0 s freeze + ~0.05-0.4 s entry/exit
 overhead => predicted spans 0.9-1.4 s — FITS all three observations.
 Under M2 (32.768 kHz): value 7-8 => 0.23-0.24 ms freeze => spans would be pure
 overhead, and the 23:2x ms figures become the ONLY consistent reading — but M2 is
@@ -209,30 +209,30 @@ independently DEAD (V=32768 DARK >420 s; M2 predicted ~1 s).
 bug class later proven in exp-g.sh); they are FORMALLY DISCOUNTED. All trustworthy
 duration data is consistent with M4. No contradiction remains.
 
-Follow-up when .136 returns (self-wake ~02:55 or power cycle): pull the V=8 run's
+Follow-up when board-B returns (self-wake ~02:55 or power cycle): pull the V=8 run's
 exact PM stamps from its now-persistent journal (`journalctl -k --since ...` of
 that boot) as a second independent read of the 1.046 s span, then run the V=1024
 rung to pin the rate.
 
 ## 2026-12-13 03:2x — M4 FALSIFIED AT V=32768: the countdown field is NARROWER than 16 bits
 
-The M4 (~8 Hz tick) self-wake prediction for .136 was checked continuously
+The M4 (~8 Hz entry) self-wake prediction for board-B was checked continuously
 (m4-watch.sh + direct pings) from 02:34 through 03:22:36. Verdict: **DARK — never
 woke.** Timing margin: the V=32768 suspend entry cannot be later than the 01:39
-tick's own +420 s poll end (~02:0x), so entry <= ~02:02; M4 predicted wake at
+entry's own +420 s poll end (~02:0x), so entry <= ~02:02; M4 predicted wake at
 entry + 4096 s <= ~03:10; the board was still ARP-INCOMPLETE at 03:22 — >12 min
-past the latest possible window, with phy-relink proven-working on .136's wired
+past the latest possible window, with phy-relink proven-working on board-B's wired
 end0 (it answered pings within seconds after the V=8 resume in the same boot).
 Not a deaf-wake: the alarm genuinely never fired.
 
-Data table (healthy-resume boards only; .197/.178 cases confounded, see 01:4x):
+Data table (healthy-resume boards only; board-C/board-D-wifi cases confounded, see 01:4x):
 | value written to 0xc81000a8 | readback | fired? | observed span |
 |---|---|---|---|
-| 7-8 (stock suspend-time write, EXP-D x2 on .104) | — | YES | 1.2 / 1.4 s |
-| 8 (ko prewrite, .136) | 0x00000008 | YES | 1.046 s |
-| 32768 (ko prewrite, .136) | 0x00008000 | **NO (>80 min)** | — |
+| 7-8 (stock suspend-time write, EXP-D x2 on board-A) | — | YES | 1.2 / 1.4 s |
+| 8 (ko prewrite, board-B) | 0x00000008 | YES | 1.046 s |
+| 32768 (ko prewrite, board-B) | 0x00008000 | **NO (>80 min)** | — |
 
-=> A CONSTANT tick rate is DEAD: 8 Hz fits the small values but predicts the
+=> A CONSTANT entry rate is DEAD: 8 Hz fits the small values but predicts the
 32768 wake that did not happen; 1 Hz is dead at V=8 (1.046 s << 8 s); 32.768 kHz
 was killed at 01:4x. The rate model must be value-dependent OR the value is
 truncated before BL30 consumes it.
@@ -246,12 +246,12 @@ in-field values. Alt T2 — a small-value window (only countdowns <= ~8 fire):
 revives the old duration-ceiling model as a VALUE ceiling; T1 and T2 are
 indistinguishable at V=32768 but split cleanly at V=1024.
 
-**Discriminator queued (V=1024 rung, needs .136 power cycle first):**
+**Discriminator queued (V=1024 rung, needs board-B power cycle first):**
 - T1: 1024 fits any field >= 11 bits -> fires at 1024/8 = **128 s** (8 Hz re-probe
   at a second point = rate pinned).
 - T2: 1024 > window -> DARK again (one more power cycle).
 If T1 confirms, the 0003 conversion patch = secs x 8 with a clamp at 32767
-(max ~68 min alarm) — and the historical .178-240 s / .197-60 s DARKs stay
+(max ~68 min alarm) — and the historical board-D-wifi-240 s / board-C-60 s DARKs stay
 explained by board identity (both fit in a 15-bit field and should have fired).
 
 Consequences for the fleet: unattended RTC backstops are trustworthy ONLY for
@@ -259,15 +259,15 @@ durations <= ~4095 s (8 Hz x 15-bit max = 68 min ceiling) once 0001+0002 are
 live — pending the V=1024 confirmation. EXP-A/B press rounds and the .197
 Stage-1 serial rerun are otherwise unchanged.
 
-State: .136 DARK (5th power cycle owed; on-disk fully armed, board-side
+State: board-B DARK (5th power cycle owed; on-disk fully armed, board-side
 /root/exp-g.log will independently confirm the V=32768 entry stamp + readback on
-next boot), .197 DARK (4th cycle owed), .104/.178 UP + safe (old-ko refuse mode).
+next boot), board-C DARK (4th cycle owed), board-A/board-D-wifi UP + safe (old-ko refuse mode).
 
 ## 2026-12-13 03:3x — consolidated model + press-round backstop redesign
 
 **Model ledger after the V=32768 DARK:** pure-M4 (8 Hz, unbounded field) is dead;
-TWO composite models survive every data point: **M4+T1** (8 Hz tick + 15-bit
-field) and **M2+T1** (32.768 kHz tick + 15-bit field — the 01:4x "M2 dead"
+TWO composite models survive every data point: **M4+T1** (8 Hz entry + 15-bit
+field) and **M2+T1** (32.768 kHz entry + 15-bit field — the 01:4x "M2 dead"
 verdict assumed an unbounded field; 32768=0x8000 overflow rescues it). The rate
 is pinned at only ONE point: V=8 -> ~1.0 s span (overhead unsplit, so true rate
 >= ~8 Hz, upper bound open). The V=1024 rung discriminates all three outcomes:
@@ -288,7 +288,7 @@ clear -> reg==0) that discriminates stock / old-patched / fixed-live in one
 shot without dyndbg. Runbook §0/§1 + exp-f-prod recommendation updated (a plain
 60 s alarm = ~7.5 s wake under any surviving model — it validates nothing).
 
-State: .136 DARK (5th cycle owed), .197 DARK (4th; UART re-probed echo-dead
-03:3x), .104/.178 UP old-ko-live (suspend refuses = safe). NEW tooling:
+State: board-B DARK (5th cycle owed), board-C DARK (4th; UART re-probed echo-dead
+03:3x), board-A/board-D-wifi UP old-ko-live (suspend refuses = safe). NEW tooling:
 scripts/uart-stamp.py — per-line host-clock-stamped UART capture (ms), closes
 the stage-1-rerun "no arrival timestamps" caveat; smoke-tested on ttyUSB0.

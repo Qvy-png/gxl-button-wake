@@ -11,7 +11,7 @@
 #   REFUSED      => suspend entry took > D s and 0001's -EBUSY net fired
 #                   (patch works, D too small) — retry with larger D.
 #   DARK         => patched ko was live and BL30 still never fired => H2/H3
-#                   reopen (BL30 clobber / dead tick). Costs a power cycle.
+#                   reopen (BL30 clobber / dead entry). Costs a power cycle.
 #
 # GATES (host side, before anything is armed):
 #   - ssh reachable, on-disk vrtc ko md5 == patched build
@@ -21,7 +21,7 @@
 # The on-board body additionally proves the arm-time write actually ran
 # (dynamic-debug marker) before attempting the freeze.
 #
-# Usage: exp-f-prod.sh 192.168.1.197 60   [FORCE=1 for D>8]
+# Usage: exp-f-prod.sh board-C 60   [FORCE=1 for D>8]
 set -u
 IP=${1:?usage: exp-f-prod.sh <board-ip> <seconds>}
 D=${2:?usage: exp-f-prod.sh <board-ip> <seconds>}
@@ -59,7 +59,7 @@ elif [ "$LIVE" != "MATCH" ]; then
     exit 1
 fi
 if [ "$D" -gt 8 ] && [ "${FORCE:-0}" != 1 ]; then
-    echo "REFUSED: d=${D}s >8s without FORCE=1 — this test is what PROVES long alarms fire; a loss costs a user power cycle. Run user-present with FORCE=1."
+    echo "REFUSED: d=${D}s >8s without FORCE=1 — this test is what PROVES long alarms fire; a loss costs a manual power cycle. Run user-present with FORCE=1."
     exit 1
 fi
 
@@ -168,5 +168,5 @@ while [ "$(date +%s)" -lt "$DEADLINE" ]; do
         fi
     }
 done
-echo "== RESULT: DARK — board did not return within $((D+240))s. If gates confirmed patched-live, this is H2/H3 (BL30 clobber / dead tick): power cycle required, and long alarms remain untrusted."
+echo "== RESULT: DARK — board did not return within $((D+240))s. If gates confirmed patched-live, this is H2/H3 (BL30 clobber / dead entry): power cycle required, and long alarms remain untrusted."
 exit 4

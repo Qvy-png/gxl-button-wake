@@ -23,18 +23,18 @@
 #
 # SAFETY: no board-side recovery net exists (wdt dies in suspend, proven
 # 2026-12-12). BACKSTOP MODEL FINAL 2026-12-13 §23: datasheet-pinned TIMERA
-# tick = 1 ms timebase x reload 10 = 10 ms per decrement => freeze(V) = V x
+# entry = 1 ms timebase x reload 10 = 10 ms per decrement => freeze(V) = V x
 # 100 x 10 ms = V SECONDS (AO_DEBUG_REG2 unit is plain seconds; the old
 # "~8 Hz / ms-wake" readings were logind latency eating the alarm budget
 # before the driver's suspend-time rewrite — H1 with correct units).
 # Backstop form: DRIVER PATH — plain `rtcwake -m no -s WAIT` before suspend
 # (fixed ko rewrites remaining at entry; fires ~(WAIT-latency)s). WAIT<=60
-# sits inside the serial-PROVEN fires zone (stage-1 .197 ~57s fired).
+# sits inside the serial-PROVEN fires zone (stage-1 board-C ~57s fired).
 # The 03:3x pre-write V=8*WAIT form is RETIRED: wrong rate (fires 8x too
 # late under V x 1 s) AND the ko pre-write path is the sole suspect behind
 # the never-fired rungs (V=1024/V=32768 were both pre-writes; every fired
 # rung was a driver write). Press rounds stay USER-PRESENT until the
-# exp-f-prod 120 driver-path rung on .136 settles WINDOW vs path defect.
+# exp-f-prod 120 driver-path rung on board-B settles WINDOW vs path defect.
 # CRITICAL: requires the FIXED vrtc ko (96027d8d, clear-on-disable live) —
 # the old 985e62b9 leaves a stale alarm_time that re-arms or refuses at suspend.
 # Verified FUNCTIONALLY below (arm->reg!=0, clear->reg==0), not by md5
@@ -63,7 +63,7 @@ lsmod | grep -q gxl_wake_test || insmod "$KO"
 # vrtc is a MODULE on the fleet kernel (CONFIG_RTC_DRV_MESON_VRTC=m): if it
 # isn't loaded, suspend has NO alarm write path at all -> guaranteed brick.
 # RTC device resolved BY NAME (2026-12-13): a driver rebind registers it as
-# rtc1+ (rtc core IDA never reuses 0 after a leaked release — proven on .104),
+# rtc1+ (rtc core IDA never reuses 0 after a leaked release — proven on board-A),
 # so hardcoding rtc0 is wrong on any board that had a bind/unbind cycle.
 RTC=$(for r in /sys/class/rtc/rtc*; do grep -q meson-vrtc "$r/name" 2>/dev/null && basename "$r"; done | head -1)
 [ -n "$RTC" ] || { echo "FATAL: no meson-vrtc rtc device — module not loaded"; exit 1; }
@@ -99,7 +99,7 @@ if [ "$ARM" = 2 ]; then
     # §8 (2026-12-13): its arm fn ALSO ORs (pin+10) into PIN_SEL and
     # 7<<(4*ch) into the +0xc filter at suspend entry — a potential clobber
     # of our mux, settled empirically by the PRE/POST peeks below.
-    # (.104 live fact: mainline already put the button on ch1 edge+falling.)
+    # (board-A live fact: mainline already put the button on ch1 edge+falling.)
     echo 1 > /sys/kernel/gxl_wake/ir_arm
     echo "ir_arm done (dmesg | grep ir_arm for reg delta)"
 fi
@@ -123,8 +123,8 @@ echo "backstop: wakealarm +${WAIT}s (driver path, fires ~${WAIT}s post-entry)"
 # Window 2 (0xc1109900 x24): covers 0xc1109940 = TIMER_MUX of the CBUS timer
 #   block (timer_abcde@9940 — meson8 dtsi + BL30's own writes prove it, docs §15;
 #   the §7/§11 "wake-handshake bit10" reading was WRONG — bit10 is the TIMERE
-#   clock field). Awake baseline .104: 0x000f310c = TIMERB 1MS periodic (BL30's
-#   1 s suspend tick, reload 1000 @0x9948) + TIMERE 1US. PRE/POST value now =
+#   clock field). Awake baseline board-A: 0x000f310c = TIMERB 1MS periodic (BL30's
+#   1 s suspend entry, reload 1000 @0x9948) + TIMERE 1US. PRE/POST value now =
 #   second CBUS domain-power probe (TIMERB counter 0x9948 continuity), NOT a
 #   wake arbiter — the press itself + exit nibble is the sole hard-wired-line arbiter.
 if [ -e /sys/kernel/gxl_wake/peek ]; then

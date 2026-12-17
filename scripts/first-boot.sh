@@ -7,7 +7,7 @@
 #
 # WHY: board-return windows are precious (user powers a box on, then may walk
 # away). This compresses the ROADMAP "NEXT when a board returns" checklist
-# into one command so a tick can go from "board up" to "EXP-F armed" fast.
+# into one command so a entry can go from "board up" to "EXP-F armed" fast.
 set -u
 IP=${1:?usage: first-boot.sh <board-ip> [--deploy]}
 shift || true
@@ -84,7 +84,7 @@ v(){ k=$(echo "$OUT" | grep "^$1=" | head -1 | cut -d= -f2-)
 v BUTTON_IRQ; v GPIO_KEYS; v POWERKEY; v RTC0; v PHY_RELINK
 case "$OUT" in *"VRTC=not-loaded"*|*"RTC0=MISSING"*) echo "FAIL VRTC module not live"; FAIL=1;; esac
 # skew gate: patched on disk but STOCK live = initramfs copy won the boot
-# (or no reboot happened after a staged deploy) — the trap that bricked .197/.136
+# (or no reboot happened after a staged deploy) — the trap that bricked board-C/.136
 DISKMD5=$(echo "$OUT" | grep '^VRTC_DISK_MD5=' | cut -d= -f2)
 LIVEV=$(echo "$OUT" | grep '^VRTC_LIVE=' | cut -d= -f2)
 if [ "$DISKMD5" = "$KO_VRTC_MD5" ] && [ "$LIVEV" = "stock" ]; then

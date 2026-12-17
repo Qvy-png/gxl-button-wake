@@ -12,7 +12,7 @@ Two prior project assumptions were WRONG or unverified, both now settled:
    `v1.0(debug):98abdeb4b`, `Built: 13:55:40, Oct 30 2020`, sources
    `plat/gxl/bl31_plat_setup.c`, `plat/gxl/plat_pm.c`, `plat/gxl/plat_gic.c`,
    `services/amlogic/sip_svc.c`, secure-boot module `Amlogic-secure-boot-module-v0.4`.
-2. **The fleet boards DO run the vendor BL31 at EL3.** The rouge FIP is a gxlimg
+2. **The fleet boards DO run the vendor BL31 at EL3.** The board FIP is a gxlimg
    repack of the factory boot0 dump that replaces ONLY bl33 (u-boot) — verified
    by extracting the fleet's own `backup_boot0.bin`:
    `bl2.sign 49152, bl30.enc 30208, bl301.enc 9216, bl31.enc 103936, bl33.enc 8192`.
@@ -66,7 +66,7 @@ string, **appends the NUL-terminated string into shared block 0x10040000**
 
 Four shared blocks exist (accessor fns 0x101091a4-bc): 0x10000000, 0x10040000,
 0x10080000, 0x100c0000 — inside the secmon DRAM carve-out the AP peeked at
-(04:2x tick) but in BL31's OWN address space usage; BL30 reads its copies via
+(04:2x entry) but in BL31's OWN address space usage; BL30 reads its copies via
 the M3 window (the §7 descriptor @0x1000d600 sits in the first block's range).
 
 **Verdict: 0x82000042 looks like a QUERY/serialize (collect registered client
@@ -108,7 +108,7 @@ produce valid EXP-A data (does an unaided GPIOAO_7 edge wake?), but the
 - SMC 0x31 branch (0x10101934): calls ops[0x58][0]() then ops[0x58](x1,x2) —
   arg-passing registration candidates: 0x30/0x31/0x33/0x34/0x35/0x40/0x41.
 
-## 5. NEXT (next tick, board-independent)
+## 5. NEXT (next entry, board-independent)
 
 1. Decode BL31 PSCI SYSTEM_SUSPEND path (`gxbb_do_plat_actions` string
    @0x10113ce8, plat_pm.c): does suspend auto-arm registry clients and write
@@ -121,7 +121,7 @@ produce valid EXP-A data (does an unaided GPIOAO_7 edge wake?), but the
    its container: may be raw or a different amlcblk variant).
 4. Only then revise EXP-B/press-battery arm semantics.
 
-## 6. TICK 2026-12-13 06:4x — SUSPEND PATH + OPS TABLE DECODED (SMC-arm premise fully dead)
+## 6. ENTRY 2026-12-13 06:4x — SUSPEND PATH + OPS TABLE DECODED (SMC-arm premise fully dead)
 
 Upstream anchor: Amlogic GX support WAS upstreamed (ATF v2.1 plat/meson/gxbb,
 v2.2 plat/amlogic/gxl) but the upstream port is MINIMAL (no suspend at all) —

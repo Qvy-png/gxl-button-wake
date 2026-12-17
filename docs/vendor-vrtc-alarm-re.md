@@ -1,8 +1,8 @@
-# Vendor VRTC/PM alarm flow — RE from deadpool 4.9 sources (2026-12-12 tick)
+# Vendor VRTC/PM alarm flow — RE from deadpool 4.9 sources (2026-12-12 entry)
 
 Source: android.googlesource.com `kernel/arm64` branch
-`android-tv-deadpool-4.9-android11` — files fetched this tick and cached at
-`~/.hermes/cache/scratch/vendor49/`: `drivers/amlogic/vrtc/aml_vrtc.c`,
+`android-tv-deadpool-4.9-android11` — files fetched this entry and cached at
+`~/scratch/vendor49/`: `drivers/amlogic/vrtc/aml_vrtc.c`,
 `drivers/amlogic/pm/gx_pm.c`, `drivers/amlogic/pm/vad_power.c`,
 `drivers/amlogic/irqchip/irq-meson-gpio.c`, `include/linux/amlogic/pm.h`.
 
@@ -48,7 +48,7 @@ clock to BL30); `aml_vrtc_resume()` zeroes the alarm register. Note the vendor
 never clears the HW register on alarm DISABLE — a stale countdown can outlive
 `wakealarm=0` there; our 0002 fixes that properly.
 
-### Verification addendum (19:4x tick — assignment audit of the two hooks)
+### Verification addendum (19:4x entry — assignment audit of the two hooks)
 
 A re-read of the full source confirms both suspend/resume "extra" behaviors are
 **debugfs-gated test hooks, not production flow**: the globals `wakeup` and
@@ -74,7 +74,7 @@ storing the global). Consequences:
   against the 6.18 worktree source) → no stale-countdown phantom-wake gap,
   nothing to add to 0002.
 
-### Suspend-entry SMC independence (gx_pm.c, same tick)
+### Suspend-entry SMC independence (gx_pm.c, same entry)
 
 `meson_gx_suspend()` = `arm_cpuidle_suspend(max_idle_lvl)` — the suspend entry
 itself carries NO wake-reason argument; arming is exclusively the standalone
@@ -132,7 +132,7 @@ stands, now verified against the driver source too (previously only DTs).
 
 ## What still needs a board
 
-- H3 (per-board VRTC tick gating) — only EXP-F/E runs across boards settle it.
+- H3 (per-board VRTC entry gating) — only EXP-F/E runs across boards settle it.
 - EXP-A/B/C button arming chain — unchanged queue.
-- Whether the fleet BL30 (q96x-rouge boot0, not the deadpool Android BL30)
+- Whether the fleet BL30 (q96x-board boot0, not the deadpool Android BL30)
   behaves identically — the arm-time write test on a live board covers this.

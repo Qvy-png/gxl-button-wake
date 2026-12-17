@@ -5,7 +5,7 @@
 	 * wakes the box at all is settled by the press round (arm0). The
 	 * driver's job is the resume half: read exit_reg, synthesize the
 	 * KEY_POWER the AO firmware ate. When the verdict is in:
-	 *   1. copy this node into meson-gxlx2-s905w-q96x-rouge.dts top-level {},
+	 *   1. copy this node into meson-gxlx2-s905w-q96x.dts top-level {},
 	 *   2. rebuild dtbs, deploy per ROADMAP DTB rules,
 	 *   3. install gxl-ao-wake.ko (modules dir or insmod at boot).
 	 *

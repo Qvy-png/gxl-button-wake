@@ -12,9 +12,9 @@
 # alarm register (see docs/alarm-wake-flakiness-analysis.md). The mainline
 # driver only programs it in its suspend callback as a relative countdown — if
 # suspend entry eats the window, the box sleeps forever with no wake source
-# (aml-1 EXP-D failure signature). Writing the countdown BEFORE the freeze
+# (board-A EXP-D failure signature). Writing the countdown BEFORE the freeze
 # removes that window. Discriminates H1 (entry-latency) from H2 (BL30
-# clobber at suspend entry) / H3 (dead tick on this board).
+# clobber at suspend entry) / H3 (dead entry on this board).
 #
 # Usage: exp-f.sh <seconds>   # e.g. exp-f.sh 60
 # SAFETY: until EXP-F itself is validated, a lost wake = physical power

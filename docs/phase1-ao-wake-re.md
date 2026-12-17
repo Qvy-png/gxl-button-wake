@@ -1,12 +1,12 @@
 # Phase 1 RE — how GPIOAO wake from deep suspend actually works on GX
 
-RE session 2026-12-12 (board-independent tick; all bench boards dark).
+RE session 2026-12-12 (board-independent entry; all bench boards dark).
 Sources: public Amlogic vendor trees + official datasheet doc + fleet worktree.
 All claims below are cited; inferences are marked as such.
 
 ## 1. Dead end closed: vendor DTB is NOT extractable from the eMMC dump
 
-`/home/qvy/Code/tvbox-extract/emmc_full_backup.img` (ampere A9 full dump):
+`~/Code/tvbox-extract/emmc_full_backup.img` (ampere A9 full dump):
 - MPT table parsed at 0x2400000 (name[16] + u64 size + u64 start + u32 attr, stride 40, 20 entries).
   boot=0x4fc00000/16MB, recovery=0x49400000/24MB, dtbo=0x4c400000/8MB, bootloader=0x0/4MB.
 - `boot` + `recovery`: AOSP `ANDROID!` header present but NO zImage magic, NO `d00dfeed`
@@ -102,7 +102,7 @@ Amlogic S905X/L GPIO User Guide rev 0.1 (public PDF, ieiao.github.io mirror):
   from suspend or power off state". NG generation (G12A+); GX equivalent = vendor BL30
   + the SMC/SCPI interface above.
 
-## 6. Phase 1 experiment queue (board order, aml-2 first when powered)
+## 6. Phase 1 experiment queue (board order, board-B first when powered)
 
 - **EXP-A (zero code)**: `systemctl suspend` → short GPIOAO_7→GND → wake?
   Proves whether BL30 watches AO GPIO unconditionally. If YES: done — refine so the

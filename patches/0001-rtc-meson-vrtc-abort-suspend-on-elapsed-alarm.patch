@@ -1,4 +1,4 @@
-From: qvy <delaguilarobin5@gmail.com>
+From: qvy <qvy@localhost>
 Subject: [PATCH] rtc: meson-vrtc: abort suspend when the alarm has already elapsed
 
 meson_vrtc_set_alarm() only stores the alarm deadline in software; the
@@ -25,7 +25,7 @@ event is pending and cannot be scheduled on this hardware, so refusing is
 the only safe behaviour.
 
 Fixes: 6ef35398e827 ("rtc: Add Amlogic Virtual Wake RTC")
-Signed-off-by: qvy <delaguilarobin5@gmail.com>
+Signed-off-by: qvy <qvy@localhost>
 ---
  drivers/rtc/rtc-meson-vrtc.c | 8 ++++++++
  1 file changed, 8 insertions(+)

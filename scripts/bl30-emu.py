@@ -25,7 +25,7 @@ Usage: bl30-emu.py <bl30.bin> [--mode seqemu|nvic9|full]
 Exit 0 = all applicable tests pass.
 
 Requires: unicorn (+capstone for diagnostics). PYTHONPATH may need
-/home/qvy/.local/lib/python3.15/site-packages on fatbird.
+~/.local/lib/python3.15/site-packages on workstation.
 """
 import sys, struct
 from unicorn import *
@@ -80,7 +80,7 @@ class Emu:
         self.stops = []
         self.trace = []   # ring of last executed (pc, insn) for stall forensics
         self.trace_head = []  # first 300 executed pcs
-        self.tick = 0
+        self.entry = 0
         for p in MMIO_PAGES:
             self._map_page(p)
         self.uc.mem_map(0xFFFFF000, 0x1000, UC_PROT_ALL)  # sentinel page
@@ -100,8 +100,8 @@ class Emu:
         if page in self.mmio:
             # CBUS timer counters free-run: delay loops poll these; advance 1 ms/read
             if 0xc1109980 <= addr <= 0xc11099bc:
-                self.tick += 1000
-                v = (self.tick & 0xFFFFFFFF).to_bytes(4, 'little')
+                self.entry += 1000
+                v = (self.entry & 0xFFFFFFFF).to_bytes(4, 'little')
                 self.mmio[page][addr-page:addr-page+4] = v
                 uc.mem_write(addr, v)
             if addr in self.read_over:
@@ -323,7 +323,7 @@ def test_c(blob):
         return False
     pc = e.uc.reg_read(UC_ARM_REG_PC)
     if state["spin2_hits"] == 0:
-        print(f"  FAIL: never reached spin2 (stuck @pc={pc:#x}, stops={e.stops}, tick={e.tick}, r5={e.uc.reg_read(UC_ARM_REG_R5):#x}, timer={e.rd32(0xc1109988):#x})")
+        print(f"  FAIL: never reached spin2 (stuck @pc={pc:#x}, stops={e.stops}, entry={e.entry}, r5={e.uc.reg_read(UC_ARM_REG_R5):#x}, timer={e.rd32(0xc1109988):#x})")
         md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
         tail = e.trace[-40:]
         for a in tail:

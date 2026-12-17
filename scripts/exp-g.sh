@@ -1,16 +1,16 @@
 #!/bin/bash
 # exp-g.sh <board-ip> [--prewrite V] — EXP-G: settle the alarm-UNITS model M2
-# (countdown reg 0xc81000a8 consumed as ~32.768 kHz TICKS, not seconds) and the
-# .197-vs-.104 contradiction (EXP-F 60s DARK on .197 vs ms-wakes on .104/.136).
+# (countdown reg 0xc81000a8 consumed as ~32.768 kHz ENTRYS, not seconds) and the
+# board-C-vs-board-A contradiction (EXP-F 60s DARK on board-C vs ms-wakes on board-A/board-B).
 #
-# WHY .197 ONLY (with serial): both stages can end DARK; the UART log is the
+# WHY board-C ONLY (with serial): both stages can end DARK; the UART log is the
 # verdict either way (ms-wake + resume logs = woke-and-crashed class; silence =
 # never fired). USER-PRESENT REQUIRED (power adapter in hand) — FORCE=1 enforces.
 #
 # STAGE 1 (default): plain `rtcwake -d /dev/$RTC -m no -s 60` + suspend (EXP-F rerun WITH
 #   UART forensics this time).
-#   M2 predicts: wake in ~2ms (60 ticks), board survives -> EXP-F's DARK was
-#     candidate (a): woke-in-ms + resume crash on marginal rouge-c silicon.
+#   M2 predicts: wake in ~2ms (60 entries), board survives -> EXP-F's DARK was
+#     candidate (a): woke-in-ms + resume crash on marginal board-C silicon.
 #   Seconds model predicts: DARK again (already observed once).
 #   UART during the window is the discriminator: 'Enabling non-boot CPUs' =
 #   it DID wake; pure silence = never fired.
@@ -21,7 +21,7 @@
 #   0002 arm-time write would clobber V — same register).
 #   V=32768: M2 predicts ~1.0s freeze; seconds theory predicts 9h DARK.
 #   This is the clean rate proof: measured freeze ~= V/32768 s => M2 CONFIRMED
-#   and the 0003 candidate (secs->ticks x32768 conversion) is unblocked.
+#   and the 0003 candidate (secs->entries x32768 conversion) is unblocked.
 #   NOTE: pre-write latching into BL30 is itself unproven (that is EXP-F's ko
 #   form question); DARK with a small V => pre-write does not latch OR M2 dead —
 #   read the UART + try Stage 1 to discriminate.
@@ -30,8 +30,8 @@
 #   (0002 marker); gxl-wake-test ko live (Stage 2 needs /sys/kernel/gxl_wake/debug);
 #   FORCE=1 mandatory (user-present doctrine).
 #
-# Usage: FORCE=1 exp-g.sh 192.168.1.197            # Stage 1
-#        FORCE=1 exp-g.sh 192.168.1.197 --prewrite 32768   # Stage 2
+# Usage: FORCE=1 exp-g.sh board-C            # Stage 1
+#        FORCE=1 exp-g.sh board-C --prewrite 32768   # Stage 2
 # BEFORE RUNNING: arm UART capture (one process per port!):
 #   stty -F /dev/ttyUSB0 115200 raw -echo -hupcl
 #   (tracked bg) python3 -u -c "import sys;[sys.stdout.write(open('/dev/ttyUSB0','rb').read(1).decode('latin1')) for _ in iter(lambda:0,1)]" > ~/exp-g-uart.log
@@ -77,7 +77,7 @@ RTC=$(for r in /sys/class/rtc/rtc*; do grep -q meson-vrtc "$r/name" 2>/dev/null 
 echo 0 > /sys/class/rtc/$RTC/wakealarm
 echo "$D" > /sys/kernel/gxl_wake/debug
 RB=$(cat /sys/kernel/gxl_wake/debug)
-echo "debug reg: wrote $D readback $RB (must be 0x$(printf '%x' "$D") — latch-while-awake proven 23:5x tick)"
+echo "debug reg: wrote $D readback $RB (must be 0x$(printf '%x' "$D") — latch-while-awake proven 23:5x entry)"
 [ "$RB" = "0x$(printf '%08x' "$D")" ] || { echo "FATAL: readback mismatch — ABORT"; echo 0 > /sys/kernel/gxl_wake/debug; exit 1; }
 BOOT_BEFORE=$(cat /proc/sys/kernel/random/boot_id)
 echo "suspending $(date -Is)"

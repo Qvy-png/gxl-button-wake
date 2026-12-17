@@ -1,7 +1,7 @@
 #!/bin/bash
 # Deploy the PATCHED rtc-meson-vrtc.ko (patches/0001: suspend refused with
 # -EBUSY when the RTC alarm already elapsed at suspend entry) to a bench board.
-# This converts the fleet's silent suspend-brick (aml-1 8s fail, aml-3 15s fail)
+# This converts the fleet's silent suspend-brick (board-A 8s fail, board-C 15s fail)
 # into a REFUSED suspend — the precondition for unattended suspend experiments.
 #
 # usage: deploy-vrtc-patch.sh <board-ip> [ko-path]
@@ -14,7 +14,7 @@
 set -e
 IP=${1:?usage: deploy-vrtc-patch.sh <board-ip> [ko-path]}
 KO=${2:-$(cd "$(dirname "$0")/.." && pwd)/artifacts/rtc-meson-vrtc-patched.ko}
-[ -f "$KO" ] || KO=/home/qvy/.hermes/cache/scratch/rtc-meson-vrtc-patched.ko
+[ -f "$KO" ] || KO=~/scratch/rtc-meson-vrtc-patched.ko
 [ -f "$KO" ] || { echo "ko not found: $KO"; exit 1; }
 MD5=$(md5sum "$KO" | cut -d' ' -f1)
 
@@ -25,7 +25,7 @@ K=/usr/lib/modules/$(uname -r)/kernel/drivers/rtc/rtc-meson-vrtc.ko
 [ -f "$K" ] || { echo "FAIL: no in-tree module at $K (built-in kernel? patch must go into the deb)"; exit 1; }
 [ -f "$K.orig" ] || cp -a "$K" "$K.orig"
 md5sum /root/rtc-meson-vrtc-patched.ko | grep -q "$MD5" || { echo "FAIL: scp md5 mismatch"; exit 1; }
-# CRITICAL (proven 2026-12-12 the hard way on .197+.136): the initramfs BUNDLES
+# CRITICAL (proven 2026-12-12 the hard way on board-C+board-B): the initramfs BUNDLES
 # rtc-meson-vrtc.ko and loads ITS copy at boot — replacing the on-disk module
 # alone changes nothing live. Regenerate initramfs + uInitrd after the swap.
 KVER=$(uname -r)
@@ -47,7 +47,7 @@ cp_ko() {
     rm -rf "$T"
     [ "$M" = "$MD5" ] && echo "INITRAMFS-VERIFIED: patched ko inside uInitrd" || { echo "FAIL: uInitrd ko md5=$M"; exit 1; }
 }
-# NO live swap on this kernel family (proven 2026-12-13 on .104): rtc_meson_vrtc
+# NO live swap on this kernel family (proven 2026-12-13 on board-A): rtc_meson_vrtc
 # carries a boot-time refcnt 1 with NO visible holder (bound platform drivers
 # hold no module ref in 7.2 — lima/vdec/wdt all show refcnt 0), and unbind does
 # NOT release it: the rtc_device leaks (IDA 0 never freed) so a rebind registers

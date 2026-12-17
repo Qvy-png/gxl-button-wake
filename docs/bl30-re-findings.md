@@ -1,4 +1,4 @@
-# GXL BL30 firmware RE — wake architecture (tick 2026-12-13 03:5x)
+# GXL BL30 firmware RE — wake architecture (entry 2026-12-13 03:5x)
 
 Source blob: `~/build/cache/sources/amlogic-boot-fip/p212/bl30.bin`
 md5 `199ff345e27e57e39a6ef20c59babb32`, version string `gxl_v1.1.3221-2cfba69` @0x194.
@@ -20,9 +20,9 @@ Exhaustive scan of the whole 38 KB image:
 - computed access `ldr/str/mov.w/add.w` with `#0xa8` offset from any base: **zero**
 
 ⇒ The alarm countdown at 0xc81000a8 is consumed by the VRTC **hardware block** itself,
-gated by the suspend state (consistent with the live .104 probe: register is a static
+gated by the suspend state (consistent with the live board-A probe: register is a static
 latch while awake). **This kills the H2 / "BL30-side window/clamp" theory family**,
-including reading the vendor `suspend_timeout=6s` as a BL30 alarm gate. The tick rate
+including reading the vendor `suspend_timeout=6s` as a BL30 alarm gate. The entry rate
 (M4 ~8 Hz vs M2 32.768 kHz) and the field width (T1 15-bit) are HARDWARE properties of
 the VRTC block — only the empirical V=1024 rung (and further rungs) can pin them.
 A future 0003 conversion patch must use the measured HW rate, nothing in BL30 to copy.
@@ -137,7 +137,7 @@ Consequences:
    route; EXP-C's blind AO-block peek at 0xc8109880 stays the only (risky)
    direct-register contingency.
 
-## 7. FULL WAKE-ARMING MECHANISM DECODED (tick 2026-12-13 04:5x→05:1x)
+## 7. FULL WAKE-ARMING MECHANISM DECODED (entry 2026-12-13 04:5x→05:1x)
 
 Mailbox command handler @0x1000272c (entry: reads cmd word @0xda83c42c;
 cmd = bits[7:0], subfield = bits[22:20]; arg blocks 0xd9013a00 / 0xd9013800
@@ -180,13 +180,13 @@ referenced anywhere in the image. GPIO wake rides CBUS gpio_intc channels.
 REMOTE(2) ↔ IRQ9 ↔ channel 1 — and GPIOAO_7 IS the vendor IR line (input 7).
 If BL31 maps SMC reason=2 to the REMOTE descriptor bit/entry, BL30 arms
 channel 1 for wake and our button on GPIOAO_7 wakes the box. Two gaps found
-and closed this tick:
+and closed this entry:
 1. Mainline gave our button channel 0 (find_first_zero_bit), so channel 1's
    PIN_SEL still muxes input 0 → ko gained `ir_arm` attr: muxes ch1←input 7
    + EDGE_POL ch1 edge/falling + BIT(31) unlock (idempotent with BL30's own
    write). New ko md5 **ffc8fc9d5b83e161b2fcb91e8bbc3600** (supersedes
    186f1998; first-boot.sh ledger + artifacts/ updated; deployed + attr
-   verified live on .104).
+   verified live on board-A).
 2. `exp-ab.sh` now supports `arm2` (ir_arm + SMC reason=2); verdict nibble 2
    = REMOTE wake (6 = POWER_KEY pad, 7 = backstop).
 IRQ45 (arm6 path) is a DEDICATED power-key input, not a GPIO channel — likely
@@ -201,7 +201,7 @@ Repro addendum: key fns — mailbox handler 0x272c | slot-setter 0x4ab4 |
 channel-arm 0x4fb4 | AO-wake-arm 0x4f10 | entry-dispatch 0x5078 |
 suspend 0x5288 | register 0x508c. Sweep tool: scripts/bl30-dis.py
 (strings|xref|func|nvic|imm|sweep; NOTE robust-sweep required — capstone's
-generator stops at the first bad encoding, fixed this tick).
+generator stops at the first bad encoding, fixed this entry).
 
 ## §8 — Arm function FULLY decoded: BL30 DOES write PIN_SEL (§7 correction), 2026-12-13 05:4x
 
@@ -232,12 +232,12 @@ AO-side 0xc8100084 path used by IRQ 46/47, not gpio_intc):
 - +0xc (0xc110988c, unused by mainline AND vendor driver): ORs 7 << 4*ch —
   likely the HW debounce filter ([3n]*125ns per S905X guide note). Currently 0.
 
-LIVE HARDWARE FACTS (.104, 2026-12-13 05:4x, ko 2aaadbb9 peek/poke):
+LIVE HARDWARE FACTS (board-A, 2026-12-13 05:4x, ko 2aaadbb9 peek/poke):
 - Mainline button allocation: CHANNEL 1 (not ch0 as earlier assumed):
   PIN_SEL0=0x0000073a (ch1←7; ch0=58 = boot leftover, no holder — only
   irq32/meson-gpio-irqchip in /proc/interrupts), EDGE_POL=0x00020002
   (BIT(1)|BIT(17) = edge+falling, meson8 pol_low_offset=16 ✓).
-  ⇒ BL30's REMOTE channel (ch1) is ALREADY the button's channel on .104 —
+  ⇒ BL30's REMOTE channel (ch1) is ALREADY the button's channel on board-A —
   ir_arm is a no-op there; may differ on other benches (allocation is
   probe-order dependent), ir_arm covers that case.
 - Runtime writability: PIN_SEL + EDGE_POL writable via ko ioremap (bit2 test
@@ -248,9 +248,9 @@ LIVE HARDWARE FACTS (.104, 2026-12-13 05:4x, ko 2aaadbb9 peek/poke):
   press-only wake. Fine for the button; BL30's own mode-2 write hits the
   same mask, so its effective arm = edge+falling too (bit17 persists).
 - ko md5 2aaadbb9ac945ada8a316d1ac3d6824a (adds generic `poke <phys> <val>`
-  attr; supersedes ffc8fc9d; ledger + artifacts/ updated; live on .104+.178).
+  attr; supersedes ffc8fc9d; ledger + artifacts/ updated; live on board-A+board-D-wifi).
 
-## §9 — Registration path CLOSED statically; +10 mystery refined to 3 press-round branches (2026-12-13 06:0x tick)
+## §9 — Registration path CLOSED statically; +10 mystery refined to 3 press-round branches (2026-12-13 06:0x entry)
 
 New tool: `scripts/bl30-callers.py <hexaddr> [ctx]` — finds `bl` call sites with
 arg-setup context (Thumb LSB masked). Full decode of registration fn 0x508c + entry
@@ -274,13 +274,13 @@ Two corroborations that reshape §7:
    is WRONG — the vendor kernel never touches gpio_intc (remote = AO IR block
    rc@c8100580 via GIC SPI 196; power key = gpio_keypad polling). PIN_SEL is
    therefore BL30-write-only territory on stock Android.
-2. **Field 7 = GPIOAO_7 is EMPIRICALLY PROVEN on .104** (this tick): debug/gpio shows
+2. **Field 7 = GPIOAO_7 is EMPIRICALLY PROVEN on board-A** (this entry): debug/gpio shows
    gpiochip0 = aobus-banks (11 GPIOs, c8100000.bus:pinctrl@14) — so the Phase-0
    `gpioset -c gpiochip0 7` injection WAS the GPIOAO_7 pad; with live PIN_SEL0 ch1
    field = 0x07 the edge fired irq32. Mainline hwirq→field is raw (driver line 246:
    `hwirq << REG_PIN_SEL_SHIFT`), so field 7 = GPIOAO_7 on this silicon.
 
-⇒ The +10 sharpens into a hard trichotomy for the press round (arm2 on .104, where
+⇒ The +10 sharpens into a hard trichotomy for the press round (arm2 on board-A, where
 ch1←7 is already our button):
 - (a) BL31's REMOTE entry has selector≠0 → routes to 0x4f10 AO-secure path, NO
       gpio_intc write: peek diff empty, wake iff NVIC9 fed by the AO IR block's own
@@ -296,7 +296,7 @@ Verdict key for press-battery arm2 round (extends §8): nibble=2 + wake = WIN;
 nibble≠2 + PIN_SEL0 delta = branch (b) clobber (fix: none AP-side — switch to arm6);
 nibble≠2 + no delta = branch (a) or SMC-dead (distinguish via arm6 round).
 
-## §10 — Mailbox-entry trace COMPLETE: the descriptor is NEVER written by anyone (2026-12-13 07:1x tick)
+## §10 — Mailbox-entry trace COMPLETE: the descriptor is NEVER written by anyone (2026-12-13 07:1x entry)
 
 The §6.5 open question ("what fills the descriptor between memset and registration?")
 is now CLOSED with a hard negative, via three converging scans:
@@ -346,10 +346,10 @@ field observation (only-RTC-wakes, exit_reg nibble 7 = AUTO on 3/3 EXP-D runs).
   space: the suspend fn has a nop at 0x5452 + literal-pool repurposing). This is a
   NEW SCOPE decision for the user — firmware surgery on the boot chain.
 
-## §11 LIVE READOUT ADDENDUM (2026-12-13 07:4x, .104 awake, ko 2aaadbb9 `peek`)
+## §11 LIVE READOUT ADDENDUM (2026-12-13 07:4x, board-A awake, ko 2aaadbb9 `peek`)
 
 Baselines captured for the press-round forensics (exp-ab.sh peek windows widened
-to match — kit change this tick):
+to match — kit change this entry):
 
 - `0xc1109880 x32` (0x880..0x8fc): EDGE_POL=0x00020002 (ch1 edge+falling),
   PIN_SEL0=0x0000073a (ch1←input7) — button config re-confirmed live.
@@ -378,19 +378,19 @@ PRE/POST windows — frozen across suspend ⇒ that CBUS region loses power in d
 suspend (then a latched in-CBUS status is impossible and the wake line must be a
 dedicated AO sampler); still drifting on resume ⇒ CBUS stays powered.
 
-**Injection reliability re-proven** (.104): `timeout 2 gpioset -c gpiochip0 7=0`
+**Injection reliability re-proven** (board-A): `timeout 2 gpioset -c gpiochip0 7=0`
 → irq32 +1 per press (4→5, late-check stable). The apparent "no increment" in an
 earlier probe was a read-latency artifact (count landed between probes), plus the
 known ambient-IR caveat (line is the old IR input — a stray +1 with no press is
-possible; sample quietness before rounds, per 23:2x tick rule).
+possible; sample quietness before rounds, per 23:2x entry rule).
 
-## §12 FLEET BLOB RE-ANCHOR + PATCH TOOLING (2026-12-13 08:1x tick) — read this before trusting any §5-§10 address
+## §12 FLEET BLOB RE-ANCHOR + PATCH TOOLING (2026-12-13 08:1x entry) — read this before trusting any §5-§10 address
 
 **The §5-§10 RE was done against the WRONG BL30.** The LibreELEC p212 `bl30.bin`
 (plaintext, 38788 B, `gxl_v1.1.3221-2cfba69`) is NOT what the fleet boots: the factory
 `backup_boot0.bin` FIP carries `bl30.enc` = AMLC-ENCRYPTED container (30208 B, payload
 29696 B) which decrypts (`gxlimg -t bl3x -d`) to `gxl_v1.1.3103-923400455-dirty` —
-an older generation, vector SP 0x10006a70 (p212: 0x10008400). The 04:0x tick's
+an older generation, vector SP 0x10006a70 (p212: 0x10008400). The 04:0x entry's
 "p212 = the fleet's own FIP source" claim holds for the ARMBIAN REPACK pipeline inputs
 only in spirit — the actual fleet BL30 is the encrypted 3103 blob.
 
@@ -437,16 +437,16 @@ with FIP overwritten at block 1, @AML magic at 0x210 byte-identical to factory.
 Artifacts (vendor blobs, NOT in git): `~/re-blobs/gxl-bl30/` + MD5SUMS
 (bl30-fleet.bin 723c903b, nvic9 8257c859, full a2a267c1, boot0-button d5bf57a6).
 
-**Residual risks before ANY hardware application (user decision still pending):**
+**Residual risks before ANY hardware application (my decision still pending):**
 1. Writer of the wake-handshake [0x1000d600]=1 that exits the suspend spin is still
    unidentified (not BL30 code per lit-scan — likely BL31 mailbox/SCPI side or AO HW);
    the patch enables the IRQ but the full wake sequence needs a boot test.
 2. BL30 runs before u-boot: a bad patch = fully dark board, recovery = reflash boot0
-   from SD/UART (proven pipeline exists, .197 has UART).
+   from SD/UART (proven pipeline exists, board-C has UART).
 3. The press round (arm0) is still FIRST: if the hard-wired gpio_intc→AO line exists
    (0xc1109940 bit10 ack hint), no patch is needed at all.
 
-## §13 SUSPEND-FN FULL DECODE + HANDSHAKE-WRITER ELIMINATION (2026-12-13 08:3x tick)
+## §13 SUSPEND-FN FULL DECODE + HANDSHAKE-WRITER ELIMINATION (2026-12-13 08:3x entry)
 
 Closes §12 residual-risk-1 (writer of [0x1000d600]=1) by exhaustive elimination,
 and corrects the §12 patch-surface claim. All addresses FLEET blob (bl30-fleet.bin).
@@ -500,7 +500,7 @@ suspend flag is set; epilogue 0x10000b48 returns to the captured context via
   (proven: 0x10100680-84 builds 0xd9013f00, stored via `str x1,[x0,x2]`).
   New scanner SANITY-PASSES: finds the known per-CPU SCPI flag writes
   (0x1010088c, 0x10100c50, 0x10100c9c).
-* AP: cannot observe or write the block — live re-peek on .104 (ko 2aaadbb9):
+* AP: cannot observe or write the block — live re-peek on board-A (ko 2aaadbb9):
   d380/d400/d600 read high-entropy BL31-DRAM garbage => M3 view of 0x1000xxxx is
   M3-private RAM (re-confirms 04:2x). AP writes would need mailbox cmd 0xc1
   (handler 0x205a = generic RAM-write primitive, dst from arg block) — impossible
@@ -536,10 +536,10 @@ full: 60 B = EDGE_POL 0xc1109880=0x20002, PIN_SEL0 0xc1109884=0x73a, FILTER
 NOTE: per §13 correction these blobs are NOT the final patch form — keep as tooling
 proof only until the press round verdict.
 
-Tool fixes this tick: bl30-callers.py took the p212 blob path as argv[1] by hardcode
+Tool fixes this entry: bl30-callers.py took the p212 blob path as argv[1] by hardcode
 — now `<blob|p212> <hexaddr>` (same wrong-blob-silent class as §12).
 
-## §14 0xc81000f8 IDENTIFIED: A53 RAM POWER-DOWN, NOT WAKE-ENABLE (2026-12-13 09:1x tick)
+## §14 0xc81000f8 IDENTIFIED: A53 RAM POWER-DOWN, NOT WAKE-ENABLE (2026-12-13 09:1x entry)
 
 **Evidence: S905X (GXBB) datasheet Rev 0.2, §III.17.5 "Power/Isolation/Memory Power
 Down Register Summary"** (public mirror scs.stanford.edu/~zyedidia/docs/amlogic/s905x.pdf,
@@ -565,7 +565,7 @@ is DEAD — no gpio wake bit exists there, the IF-DARK bench sweep on 0xf8 is mo
 AO clock GEN block" mislabel: mainline gxbb-aoclk lives in sysctrl_AO@0xc8100000 with
 offsets 0x0c..0x98 only — no mainline driver claims the PWR_SYS block at all.
 
-## §14b spin2 interruptibility + full vector table (same tick)
+## §14b spin2 interruptibility + full vector table (same entry)
 
 - spin2 @0x10003e24 is a pure busy loop (`ldr/cmp/bne`, no WFI/WFE) — the M3 services
   NVIC IRQs during the suspend spin.
@@ -590,7 +590,7 @@ can write the wake-ack itself.** `bl30-patch.py --mode seqemu`:
    closes the early-press race (press during deep block, before the suspend fn stamps
    d600=0 at 0x10003e18): handler no-ops, press lost, no stale ack clobbers the handshake.
 
-Verification this tick: encoders capstone-self-tested (self-test caught a real bug:
+Verification this entry: encoders capstone-self-tested (self-test caught a real bug:
 BNE T1 base is 0xD100 (cond=0001), first cut used 0xD900=LS — caught before any blob
 was trusted); blob built md5 5487f75d; gxlimg encrypt→FIP→re-extract→decrypt
 round-trip byte-EXACT, bl2/bl301/bl31/bl33 entries byte-identical vs factory;
@@ -602,7 +602,7 @@ NOT answer whether the gpio_intc→AO NVIC9 wire is alive when CBUS is gated —
 open hardware question the press round asks of the AO sequencer, different consumer.
 Press round arm0 (+ ir_arm awake-time arm) remains the first gate either way.
 
-## §15 0xc1109940 = TIMER_MUX (NOT a wake handshake) + NVIC FUNCTION MAP FIX (2026-12-13 09:4x tick)
+## §15 0xc1109940 = TIMER_MUX (NOT a wake handshake) + NVIC FUNCTION MAP FIX (2026-12-13 09:4x entry)
 
 **The §7/§11 "CBUS wake-HANDSHAKE reg @0xc1109940, bit10 acked by the IRQ1
 dispatcher" reading is WRONG — the register is the TIMER_MUX of the CBUS timer
@@ -618,7 +618,7 @@ Evidence (fleet blob, all 4 literal xrefs decoded):
    TIMERB=+0x08, TIMERC=+0x0c, TIMERD=+0x10, TIMERE=+0x14.
 2. BL30 site 0x1000407c: `TIMER_MUX |= 0x2200c` (= TIMERB_EN|TIMERB_MODE|clk
    1MS per meson6 layout) + `*0xc1109948 = 1000` (TIMERB counter, reload 1000
-   -> a 1 s periodic tick). Site 0x10001714: sets TIMERE clk field [10:8]=1
+   -> a 1 s periodic entry). Site 0x10001714: sets TIMERE clk field [10:8]=1
    (1US) + zeroes 0xc1109988.
 3. The §11 live baseline 0x000f310c decodes BIT-EXACT as TIMER_MUX: TIMERB
    1MS periodic enabled (bits 2,3,13,17), TIMERE clk=1US (bit 8), TIMERA-D
@@ -632,7 +632,7 @@ Evidence (fleet blob, all 4 literal xrefs decoded):
    (TIMERE clk MSB clear) + NVIC_EnableIRQ(1); the resume-side twin (0x3884) =
    same clear + NVIC_DisableIRQ(1). IRQ1 handler (0x10003748) stores wake slot
    0: d380[0]=1 (method 0 = UNDEFINED bucket). NEW RE LEAD: BL30 has a
-   descriptor-bit-0x80-gated 1 s TIMERB suspend tick (IRQ1) — unexplored,
+   descriptor-bit-0x80-gated 1 s TIMERB suspend entry (IRQ1) — unexplored,
    likely the vendor "time_out" plumbing; moot for the button until someone
    sets bit 0x80 (nobody does — descriptor is all-zero per §10).
 
@@ -660,7 +660,7 @@ as the timer/CBUS-power probe it is. arm0 prediction stands, minus its escape
 hatch: descriptor all-zero + NVIC9 never enabled => DARK unless the AO hardware
 listens to gpio_intc independently of the NVIC — only the physical press settles it.
 
-## §16 FLEET-BLOB VRTC RE-ANCHOR + DATASHEET TIMER DECODE + AO BLOCK AP-INVISIBLE (2026-12-13 11:0x tick)
+## §16 FLEET-BLOB VRTC RE-ANCHOR + DATASHEET TIMER DECODE + AO BLOCK AP-INVISIBLE (2026-12-13 11:0x entry)
 
 **The §04:0x "BL30 never touches the VRTC alarm reg" verdict was p212-only — re-verified
 on the FLEET blob (3103) and it HOLDS.** Full-image scan (new one-shot: literal scan for
@@ -671,12 +671,12 @@ r3/r6 = **0x10006f70 — the M3's RAM-side HHI state block** (surrounding code s
 class documented; the countdown consumer remains hardware (AO VRTC comparator), invisible
 to firmware.
 
-**Datasheet-confirmed TIMERB suspend tick = exactly 1 s.** S905X public datasheet
+**Datasheet-confirmed TIMERB suspend entry = exactly 1 s.** S905X public datasheet
 `ISA_TIMER_MUX` @word 0x2650 (×4 = 0xc1109940 — the §15 register): bits[3:2] TIMERB
 timebase (00=1µs, 01=10µs, 10=100µs, **11=1ms**), bit13 TIMERB_MODE (1=periodic),
 bit17 TIMERB_EN, bits[10:8] TIMERE select (001=1µs); TIMERB is a 16-bit auto-reload
 down-counter. BL30's config fn 0x1000407c: `TIMER_MUX |= 0x22000|0xc` (EN+periodic+1ms)
-+ `TIMERB_LOAD = 1000` ⇒ 1000×1ms = 1.0 s tick — §15's reading now datasheet-proven.
++ `TIMERB_LOAD = 1000` ⇒ 1000×1ms = 1.0 s entry — §15's reading now datasheet-proven.
 Live awake baseline 0x000f310c decodes bit-exact (B 1ms periodic+enabled, E 1µs, A/C/D
 periodic+enabled).
 
@@ -693,15 +693,15 @@ Adjacent `{fn, arg}` word table @0x10004bf0 (8 entries, arg mostly 5000 = the §
 (priority-init uses its address only for length) — logged unexplored curiosity, does
 not affect the button path.
 
-**NEW NEGATIVE (live, .104): the AO VRTC block 0xc8100080..0x9c is AP-INVISIBLE.**
+**NEW NEGATIVE (live, board-A): the AO VRTC block 0xc8100080..0x9c is AP-INVISIBLE.**
 ko generic `peek` read → synchronous external abort (recoverable; board survived all
 4 traces, but [DIE]-tainted and the writing bash context is killed — explains the
 ssh RC=255 pattern). Only 0xa8 is AP-exposed (mainline driver + ko `debug` work fine
-on it). ⇒ the "measure the free-running AO counter while awake to pin the tick rate"
-idea is DEAD — the V=1024 rung on .136 remains the ONLY rate discriminator.
+on it). ⇒ the "measure the free-running AO counter while awake to pin the entry rate"
+idea is DEAD — the V=1024 rung on board-B remains the ONLY rate discriminator.
 
 **Backstop design consequence (press rounds):** under M2 (32.768 kHz) the max
-achievable backstop delay = 32767 ticks ≈ 1.0 s ⇒ the planned V=8×WAIT=480 backstop
+achievable backstop delay = 32767 entries ≈ 1.0 s ⇒ the planned V=8×WAIT=480 backstop
 would fire in ~15 ms and invalidate every round (board wakes before the press). Under
 M4 (8 Hz) V=480 = 60 s ✓. The V=1024 rung settles which model holds; if M2, press
 rounds must run WITHOUT an RTC backstop (user present, adapter in hand — acceptable
@@ -771,7 +771,7 @@ the driver has NO PM ops at all. So after ANY suspend/resume cycle the button ch
 stays "allocated" in software but the hardware mux is gone — the button is DEAD to AP
 events until reboot, independent of whether the wake itself worked.
 
-LIVE PROOF (.104, safe non-suspend simulation of the post-suspend register state, ko
+LIVE PROOF (board-A, safe non-suspend simulation of the post-suspend register state, ko
 2aaadbb9 poke/peek, summed irq32 counts):
   healthy mux (PIN_SEL0=0x73a): gpioset press -> irq +1
   poke PIN_SEL0=0 (BL30's exact write): press -> irq +0, AND the channel now listens to
@@ -812,7 +812,7 @@ re-arm (ko md5 ed522e98, supersedes 6bd47964; v3 DTB rebuilt 989374ba, supersede
   the button allocation moves (probe-order dependent). PM notifier runs
   before dpm_resume_noirq — same placement as upstream patch 0003.
 - LATENT BUG FOUND (audit, not runtime): the ko mapped reg entry 0 with
-  devm_ioremap_resource — but /proc/iomem on .104 shows aobus pinctrl claims
+  devm_ioremap_resource — but /proc/iomem on board-A shows aobus pinctrl claims
   sub-ranges INSIDE 0xc8100000..0x400 (mux/gpio/pull @14/24/2c), so the region
   request would have EBUSY'd probe on the first live bind. The ko was built
   but NEVER bound, so this would have eaten a press-round session. Fixed:
@@ -829,17 +829,17 @@ re-arm (ko md5 ed522e98, supersedes 6bd47964; v3 DTB rebuilt 989374ba, supersede
   gxl-wake-test (peek evidence); the §17 prediction 0x73a→0x0 applies there.
 - Worktree hazard recurred AGAIN: .config poisoned 12:30 (BTF "not set" —
   shared-tree olddefconfig-without-CROSS_COMPILE class, WiFi loop). Reseeded
-  from .104 /boot/config + in-container olddefconfig (pahole present).
+  from board-A /boot/config + in-container olddefconfig (pahole present).
   build-ko.sh BTF guard caught it pre-build (zero bad artifacts shipped).
   Added bc to build-ko.sh package list (§18 note).
 
-## §20 (2026-12-13 13:1x tick) — deep-block register identities CORRECTED: suspend teardown is CPU-cluster-only ⇒ CBUS (gpio_intc + timers) survives suspend
+## §20 (2026-12-13 13:1x entry) — deep-block register identities CORRECTED: suspend teardown is CPU-cluster-only ⇒ CBUS (gpio_intc + timers) survives suspend
 
 Motivation: §13 decoded the deep block write to 0xc1104484 as a "clk mask".
 If that gated CBUS peripheral clocks, the seqemu patch (and any gpio wake
 arming) would be physically dead — an edge could never be latched during
-suspend. Settled statically this tick (datasheet + mainline cross-check) plus
-one safe live peek on .104.
+suspend. Settled statically this entry (datasheet + mainline cross-check) plus
+one safe live peek on board-A.
 
 1. 0xc1104484 = RESET1_LEVEL — NOT a clock register.
    - S905X datasheet changelog v0.3 (2017-03-14): "Add register
@@ -889,7 +889,7 @@ one safe live peek on .104.
      reached via a pointer word @0x10005b68; dispatcher fn 0x10004134 walks
      the table and blx's entries whose deadline field matches; called from the
      init loop @0x4212. ⇒ TIMERB is programmed at BL30 BOOT, once.
-   - Live proof (.104, ko peek, awake): 0xc1109940 = 0x000f310c contains
+   - Live proof (board-A, ko peek, awake): 0xc1109940 = 0x000f310c contains
      BL30's exact TIMER_MUX |= 0x22000|0xc (TIMERB 1ms timebase + periodic +
      enable); mainline timer-meson6 programs only the TIMERA/TIMER_E fields
      (bits 16/12/8) — TIMERB bits are BL30's (C/D enables bits 18/19
@@ -980,7 +980,7 @@ now arbitrates only (a) the live PIN_SEL-clear confirmation (0x73a→0x0 peek) a
 carries the wake. Patch decision matrix simplified: seqemu = no consumer
 dependency, no IRQ9-wiring doubt, emulation-proven end-to-end.
 
-## §22 — 2026-12-13 14:0x tick: BL301 DECRYPTED = the scp_task app — §13 handshake-writer CORRECTED, §16 "HW comparator" CORRECTED, alarm rate model rebuilt
+## §22 — 2026-12-13 14:0x entry: BL301 DECRYPTED = the scp_task app — §13 handshake-writer CORRECTED, §16 "HW comparator" CORRECTED, alarm rate model rebuilt
 
 The §13 elimination proof ("handshake writer = AO wake sequencer HW/ROM") scanned
 BL30 and BL31 only — the fleet FIP's **bl301 entry was never decrypted**. It is now:
@@ -990,7 +990,7 @@ Strings `exit_reason:0x`, `pwr_key=`, `CEC cfg:0x` live HERE, not in bl30 — th
 EXP-G stage-1 UART line was bl301 output. Attribution in §13 was wrong.
 
 **Identity: bl301 == compiled GXL scp_task** (the §21 Stane1983 source, cached at
-~/.hermes/cache/scratch/gxl-uboot/arch/arm/cpu/armv8/gxl/firmware/scp_task +
+~/scratch/gxl-uboot/arch/arm/cpu/armv8/gxl/firmware/scp_task +
 board/amlogic/gxl_p281_v1/firmware/scp_task). Binary↔source match is exact:
 - detect_key prologue @0x1404: `time_out=readl(AO_DEBUG_REG2=0xc81000a8);
   time_out_ms=time_out*100; if(!=0) wakeup_timer_setup()` — the `muls r4,r3,#100`
@@ -1017,32 +1017,32 @@ state of the M3). The two cooperate via the d400/d600 share-mem blocks.
 **CORRECTION 2 — the VRTC countdown is NOT a hardware comparator (§16 verdict
 "countdown consumer = HW comparator" DEAD).** Consumer = bl301 detect_key
 software loop: reads AO_DEBUG_REG2 at detect_key ENTRY (before wfi loop), counts
-time_out*100 TIMERA ticks, fires AUTO_WAKEUP(7) at zero. Explains at once:
+time_out*100 TIMERA entries, fires AUTO_WAKEUP(7) at zero. Explains at once:
 reg static while awake (nobody counts outside detect_key), pre-write latches
 (read happens at entry), exit nibble always 7 for alarms (AUTO, not RTC — EXP-D
 3/3), and IRQ_VRTC has no branch at all on GXL (the C4/G12A Armbian patch 0002
 added exactly this missing branch there).
 
-**RATE MODEL (replaces M2/M4 family):** freeze(V) = V × 100 × tick, tick = TIMERA
-period at reload 10, timebase mux bits[1:0]=3. Candidate ticks: 107 µs
+**RATE MODEL (replaces M2/M4 family):** freeze(V) = V × 100 × entry, entry = TIMERA
+period at reload 10, timebase mux bits[1:0]=3. Candidate entries: 107 µs
 (24MHz/256) → V=8: 85 ms; **1 ms → V=8: 0.8 s**; 10 ms (source comment) → 8 s.
-Fitting ALL data: V=8 span 1.046 s ⇒ tick≈1 ms (overhead ~0.25 s); V=32768 DARK
-at +500 s ⇒ tick≥128 ms?? — NO single tick fits both unless T1 holds:
+Fitting ALL data: V=8 span 1.046 s ⇒ entry≈1 ms (overhead ~0.25 s); V=32768 DARK
+at +500 s ⇒ entry≥128 ms?? — NO single entry fits both unless T1 holds:
 AO_DEBUG_REG2 field width 15-bit ⇒ V=32768 parses 0 ⇒ never fires (readback
 proved the WRITE; a 15-bit FIELD would still read back 0x8000 only if the write
-lands in a wider storage — the 1048576 readback on .104 shows bits≥20 writable,
+lands in a wider storage — the 1048576 readback on board-A shows bits≥20 writable,
 so T1-as-register-width is WEAKENED; T1-as-parse-limit inside detect_key is
 impossible (u32 math). NEW leading theory T3: TIMERA counter width — reload 10
 counts UP to 2^16 or 2^32 overflow? If TIMERA is 16-bit count-up-to-overflow,
 period=(65536-10)/rate — changes arithmetic but not the rung logic.)
 **V=1024 rung predictions (updated): ~103 s @1 ms, ~11 s @107 µs, ~1024 s @10 ms
-— all wake-safe, all discriminate; rung stays the arbiter, .136 still the board.**
+— all wake-safe, all discriminate; rung stays the arbiter, board-B still the board.**
 
 **PRESS-ROUND MEANING (sharpens §21):** arm0 DARK is now SOURCE-PROVEN (no
 irq[IRQ_GPIO1] branch in the fleet detect_key — the exact C4-VRTC-bug class),
 not merely predicted. The press round's remaining jobs: PIN_SEL 0x73a→0x0 live
 confirm + TIMERB/0x9948 CBUS-liveness witness + (bonus) the V=8-span journal
-re-read on .136 return.
+re-read on board-B return.
 
 **NEW PATCH DESIGN (bl301-native, supersedes seqemu as the recommended form):**
 add the missing branch to detect_key instead of faking the handshake:
@@ -1059,22 +1059,22 @@ add the missing branch to detect_key instead of faking the handshake:
    resume-half then synthesizes KEY_POWER on nibble 2 (mask 0x44 already set).
    NOT yet implemented — design recorded; bl30-patch.py gains a bl301 mode next.
 Tools: scripts/bl301-scan.py (literal+const-tracking scan), scripts/bl301-xref.py
-(Thumb ldr-literal xref + function dump) — both tracked this tick.
+(Thumb ldr-literal xref + function dump) — both tracked this entry.
 
 
-## §23 — 2026-12-13 15:2x tick: W8/W10 statically DEAD; TIMERA tick pinned 10 ms (freeze = V×1 s); the "duration ceiling" shrinks to ONE data point — and it sits on the suspect pre-write path
+## §23 — 2026-12-13 15:2x entry: W8/W10 statically DEAD; TIMERA entry pinned 10 ms (freeze = V×1 s); the "duration ceiling" shrinks to ONE data point — and it sits on the suspect pre-write path
 
 **1. W8/W10 (narrow alarm field) killed statically — no board needed.**
-Full detect_key disasm of the FLEET bl301 blob (0x1404..0x1518, this tick):
+Full detect_key disasm of the FLEET bl301 blob (0x1404..0x1518, this entry):
 `muls r4,r3,#100` @0x140c (u32), TIMERA branch @0x147a consumes slot via
 `subs r2,#2` + `adds r4,r4,r2` (= time_out_ms--, u32), zero-test `cbz r4` →
 `bl wakeup_timer_clear` + r0=7. NO ubfx/uxtb/and-mask anywhere in the function;
 bit-exact vs vendor pwr_ctrl.c:189 `unsigned time_out_ms = time_out*100`.
 The live awake readback already proved bits>=20 writable (0x100000 latched on
-.104, 23:5x tick). => ROADMAP's queued V=1000 rung (built to arbitrate
+board-A, 23:5x entry). => ROADMAP's queued V=1000 rung (built to arbitrate
 W8 ~29 s vs W10 ~125 s vs WINDOW) is MOOT — retired before it cost a cycle.
 
-**2. Tick rate pinned: freeze(V) = V x 1 s.**
+**2. Entry rate pinned: freeze(V) = V x 1 s.**
 registers.h: P_ISA_TIMER_MUX=0xc1109940, P_ISA_TIMERA=0xc1109944 — exactly the
 wakeup_timer_setup literal pool (0x40c/0x410 decode as those two words).
 §16 datasheet table (TIMERB timebase bits[3:2]: 00=1us/01=10us/10=100us/11=1ms)
@@ -1082,18 +1082,18 @@ applies to TIMERA at bits[1:0]=3 -> 1 ms timebase; reload 10 -> IRQ every
 10 ms — matches the vendor comment "10ms generate an interrupt" verbatim.
 Decrement is per-IRQ => freeze = V x 100 x 10 ms = V seconds. AO_DEBUG_REG2
 ("time_out") is in SECONDS — the vendor auto-suspend semantics, no unit bug.
-(The variable name time_out_ms is vendor sloppiness: it counts 10 ms ticks.)
+(The variable name time_out_ms is vendor sloppiness: it counts 10 ms entries.)
 
 **3. Re-fit of EVERY alarm data point under freeze = V x 1 s — all driver-path
 points fit; both DARK rungs were ko PRE-WRITE points:**
 - EXP-D "8 s" spans 1.046/1.2/1.4 s: logind ate ~7 s of the budget before the
   driver's suspend-time rewrite -> V~1 at entry -> ~1 s wake. FITS EXACTLY —
-  the ms-wake ghost was H1 (entry latency) with wrong units, not a tick anomaly.
-- stage-1 .197 60 s: driver wrote ~57 remaining -> fired ~57 s, SERIAL-PROVEN
-  (exit_reason:0x07 + resume ramps; board died in resume = rouge-c class).
-- EXP-F .197 60 s DARK: same fire + resume crash (that is precisely what the
+  the ms-wake ghost was H1 (entry latency) with wrong units, not a entry anomaly.
+- stage-1 board-C 60 s: driver wrote ~57 remaining -> fired ~57 s, SERIAL-PROVEN
+  (exit_reason:0x07 + resume ramps; board died in resume = board-C class).
+- EXP-F board-C 60 s DARK: same fire + resume crash (that is precisely what the
   stage-1 rerun established).
-- .178 240 s DARK: fired ~237 s + DEAF resume (WiFi-only; phy-relink covers
+- board-D-wifi 240 s DARK: fired ~237 s + DEAF resume (WiFi-only; phy-relink covers
   end0 only) — ambiguous witness, not a negative.
 - V=32768 pre-write rung: predicts 32768 s = 9.1 h; observed ~95 min =>
   UNINFORMATIVE under this model (the 03:23 "M4 falsified" verdict was scored
@@ -1103,19 +1103,19 @@ points fit; both DARK rungs were ko PRE-WRITE points:**
 Discriminating variable between all-fired and all-dark: the WRITE PATH.
 (i) real WINDOW in (60 s, 1024 s), or (ii) pre-write path defect. No mechanism
 found for (ii) — RTC-core rtc_suspend touches no alarm (class.c read this
-tick: HCTOSYS time snapshot only), alarmtimer has nothing pending after a
+entry: HCTOSYS time snapshot only), alarmtimer has nothing pending after a
 clean wakealarm=0, BL30/BL301 never write the reg (§16). But note the
 readback-verified pre-write only proves the value sits in the reg WHILE AWAKE;
 whatever consumes it between freeze and detect_key-entry readl is unobservable.
 
-**4. Queue change (replaces the V=1000 rung on .136 return):**
-run `FORCE=1 scripts/exp-f-prod.sh 192.168.1.136 120` — DRIVER path,
+**4. Queue change (replaces the V=1000 rung on board-B return):**
+run `FORCE=1 scripts/exp-f-prod.sh board-B 120` — DRIVER path,
 production mechanism, value range adjacent to the proven-fires 57 s:
 fires ~117 s => (ii) path defect confirmed + long backstops trustworthy;
 DARK => (i) ceiling real and in (60 s, 120 s). Either verdict is decisive;
 only (i) costs a cycle (same cost the V=1000 rung already carried).
 
-**5. Press-round backstop MOVED TO DRIVER PATH (kit fix this tick):**
+**5. Press-round backstop MOVED TO DRIVER PATH (kit fix this entry):**
 exp-ab.sh backstop was pre-write V=8*WAIT — dead model (would fire at 8*WAIT
 SECONDS under V x 1 s, i.e. 8x too late) AND suspect path. Replaced with
 `rtcwake -m no -s $WAIT` immediately before suspend: driver rewrites remaining
@@ -1127,9 +1127,9 @@ driver-path rewrite honest).
 **6. Bonus static find — cbz-at-zero spurious-wake hazard is gated in practice:**
 if the reg reads 0 at detect_key entry (no alarm), time_out_ms==0 and TIMERA is
 never armed — but the branch `cbz r4 -> AUTO(7)` fires on ANY slot[0] stamp,
-and TIMERB's boot 1 s tick also routes NVIC IRQ1 -> slot[0] (§15/§16). A stale
+and TIMERB's boot 1 s entry also routes NVIC IRQ1 -> slot[0] (§15/§16). A stale
 slot==1 at entry would wake every no-alarm suspend in <=1 s. EXP-A (no-alarm
-suspend on .136, dark >=5 min) proves the slot region is clean at entry
+suspend on board-B, dark >=5 min) proves the slot region is clean at entry
 (the §6 suspend-entry memset covers the d380 wake-slot block) — press-round
 arm0 rounds therefore start from a genuinely quiet slot. Latent hazard only if
 anything ever re-stamps slot[0] between memset and the first loop pass.

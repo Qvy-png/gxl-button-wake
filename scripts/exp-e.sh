@@ -2,7 +2,7 @@
 # EXP-E: RTC alarm duration ladder.
 # (run as root ON the board; requires gxl-wake-test.ko loaded)
 #
-# Fleet data so far: 8s alarms fired 2/2 with STOCK vrtc, then aml-1 FAILED an
+# Fleet data so far: 8s alarms fired 2/2 with STOCK vrtc, then board-A FAILED an
 # 8s stock backstop (2026-12-12 15:06) => intermittency, not duration. Root
 # cause identified (docs/alarm-wake-flakiness-analysis.md): stock vrtc programs
 # the HW alarm only in its suspend callback as a RELATIVE countdown — suspend

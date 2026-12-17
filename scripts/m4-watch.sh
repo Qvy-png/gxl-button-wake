@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # m4-watch.sh <ip> [deadline_epoch] — poll a board awaiting its M4-predicted self-wake,
-# then dump the freeze-duration forensics that pin the VRTC tick rate.
+# then dump the freeze-duration forensics that pin the VRTC entry rate.
 #
-# Context (ROADMAP 01:39 tick): .136 suspended with ko `debug` pre-write V=32768 into
-# the VRTC countdown reg 0xc81000a8. Model M4 (tick ~8 Hz) predicts self-wake at
+# Context (ROADMAP 01:39 entry): board-B suspended with ko `debug` pre-write V=32768 into
+# the VRTC countdown reg 0xc81000a8. Model M4 (entry ~8 Hz) predicts self-wake at
 # entry+4096 s (~68 min); 1-Hz theory predicts ~9 h dark; field-width theory predicts
 # never. First ping-back + the board's own PM stamps = the rate proof.
 #
 # On return: prints ALIVE wall-clock time, then the boot-0 kernel journal lines for
 # PM suspend entry/exit (span = freeze duration; rate = V/span), the 0002 arm-time
 # markers, and the V=8 rung spans from the same boot (independent re-read queued at
-# 02:1x tick). Exit 0 = board returned, 1 = deadline passed still dark.
+# 02:1x entry). Exit 0 = board returned, 1 = deadline passed still dark.
 set -u
-IP=${1:-192.168.1.136}
+IP=${1:-board-B}
 DEADLINE=${2:-$(( $(date +%s) + 4200 ))}
-LOG=/home/qvy/.hermes/cache/scratch/m4-watch-${IP}.log
+LOG=~/scratch/m4-watch-${IP}.log
 : > "$LOG"
 while [ "$(date +%s)" -lt "$DEADLINE" ]; do
   if ping -c1 -W1 "$IP" >/dev/null 2>&1; then
